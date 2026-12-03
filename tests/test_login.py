@@ -1,10 +1,11 @@
 """S2 viewer login: one-time password, forced change, session cookie, CSRF, rate limit, logout, disable, expiry."""
 import unittest
+from unittest import mock
 from datetime import timedelta
 from urllib.parse import urlencode
 
 from telemetry import passwords
-from telemetry.app import make_app
+from telemetry.app import RateLimiter, make_app
 from telemetry.store import token_sha
 
 from tests.helpers import CLOCK, FORM, ServerCase, call, csrf_of, form_cookie
@@ -161,6 +162,41 @@ class LoginTest(ServerCase):
             self.assertEqual(self.login("ann", "wrong password", addr="10.0.0.%d" % i).code, 401)
         self.assertEqual(self.login("ann", one_time, addr="10.0.1.1").code, 429)
         self.assertEqual(self.login("bob", "x", addr="10.0.1.2").code, 401)  # other logins are not held
+
+    def test_ill_formed_logins_take_no_login_bucket_but_still_hash(self):
+        # L1: the public form must not grow the limiter with arbitrary strings, and a miss still costs one hash.
+        calls = []
+        real = passwords.verify_password
+        with mock.patch("telemetry.store.passwords.verify_password",
+                        side_effect=lambda *a: calls.append(1) or real(*a)):
+            for i, login in enumerate(["Not A Login %d" % i for i in range(3)] + ["x" * 200, ".dot", ""]):
+                self.assertEqual(self.login(login, "x", addr="10.1.0.%d" % i).code, 401, login)
+        self.assertEqual(len(calls), 6)
+        keys = list(self.app.login_limiter.buckets)
+        self.assertEqual([k for k in keys if k.startswith("login:")], [])
+        self.assertEqual(len(keys), 6)  # one per address, which the address limit already bounds
+
+    def test_login_limiter_table_is_bounded(self):
+        self.app.login_limiter.max_keys = 6
+        for i in range(10):
+            self.login("user%d" % i, "x", addr="10.2.0.%d" % i)
+        self.assertLessEqual(len(self.app.login_limiter.buckets), 6)
+        # every bucket is still draining, so a new address is refused rather than evicting one
+        self.assertEqual(self.login("ann", "x", addr="10.2.1.1").code, 429)
+        # once the buckets refill they are dropped, and new keys get in again
+        self.clock.now = CLOCK + timedelta(minutes=2)
+        self.control.add_viewer(self.t["tenant"], "ann")
+        self.assertEqual(self.login("ann", "x", addr="10.2.1.1").code, 401)
+        self.assertLessEqual(len(self.app.login_limiter.buckets), 6)
+
+    def test_rate_limiter_drops_only_full_buckets(self):
+        lim = RateLimiter(1.0, 2.0, max_keys=2)
+        self.assertEqual(lim.take("a", CLOCK), 0)
+        self.assertEqual(lim.take("b", CLOCK), 0)
+        self.assertGreater(lim.take("c", CLOCK), 0)  # a and b still draining
+        self.assertEqual(sorted(lim.buckets), ["a", "b"])
+        self.assertEqual(lim.take("c", CLOCK + timedelta(seconds=1)), 0)  # a and b full again: dropped
+        self.assertEqual(sorted(lim.buckets), ["c"])
 
     def test_html_escapes_tenant_text(self):
         self.ingest(self.t["emp-a"], [ev(2, title="<script>alert(1)</script> CANARY-A")])
