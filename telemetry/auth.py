@@ -1,10 +1,17 @@
-"""Request -> tenant scope. The tenant comes only from the bearer token (S2 adds the viewer cookie).
+"""Request -> tenant scope. The tenant comes only from the bearer token (ingest, read) or the viewer's session
+cookie (viewer), never from the URL, query or body. Route handlers receive a TenantScope.
 
-Route handlers receive a TenantScope and never a tenant id from the URL, query or body.
+A bearer route never looks at cookies and a viewer route never looks at the Authorization header, so a viewer
+cookie cannot ingest or read the JSON twin, and a token cannot open the HTML pages (C2).
 """
 from __future__ import annotations
 
+from http.cookies import CookieError, SimpleCookie
+
 from .store import TenantStore
+
+SESSION_COOKIE = "tlm_session"
+LOGIN_COOKIE = "tlm_login"
 
 
 class AuthError(Exception):
@@ -36,8 +43,33 @@ def bearer_token(environ):
     return token or None
 
 
-def scope_for(environ, control, data_dir, need):
-    """need: 'ingest' or 'read'. 401 = no valid credential, 403 = valid credential of the wrong type."""
+def cookies(environ):
+    jar = SimpleCookie()
+    try:
+        jar.load(environ.get("HTTP_COOKIE", ""))
+    except CookieError:
+        return {}
+    return {key: morsel.value for key, morsel in jar.items()}
+
+
+def viewer_scope(environ, control, data_dir, now):
+    """The viewer's tenant from the session cookie; 401 without a live session."""
+    session = control.session(cookies(environ).get(SESSION_COOKIE), now)
+    if session is None:
+        raise AuthError(401, "login required")
+    try:
+        store = TenantStore(data_dir, session["tenant_id"])
+    except (LookupError, ValueError):
+        raise AuthError(401, "login required")
+    info = dict(session, token_id=session["session_id"], kind="viewer", label=session["login"])
+    return TenantScope(store, info)
+
+
+def scope_for(environ, control, data_dir, need, now=None):
+    """need: 'ingest', 'read' (bearer) or 'viewer' (cookie). 401 = no valid credential, 403 = valid credential of
+    the wrong type."""
+    if need == "viewer":
+        return viewer_scope(environ, control, data_dir, now)
     token = bearer_token(environ)
     if token is None:
         raise AuthError(401, "missing bearer token")

@@ -2,10 +2,12 @@
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from telemetry.app import make_app
 from telemetry.store import Control, TenantStore
@@ -40,6 +42,7 @@ class Response(object):
         self.status = status
         self.code = int(status.split()[0])
         self.headers = dict(headers)
+        self.header_list = list(headers)
         self.body = body
 
     def json(self):
@@ -86,6 +89,23 @@ def call(app, method, path, body=b"", headers=None, query="", environ_extra=None
     return Response(captured["status"], captured["headers"], data)
 
 
+FORM = {"CONTENT_TYPE": "application/x-www-form-urlencoded"}
+
+
+def form_cookie(resp, name):
+    """The value a response sets for cookie `name` (headers may repeat Set-Cookie)."""
+    for key, value in resp.header_list:
+        if key == "Set-Cookie" and value.startswith(name + "="):
+            return value.split(";")[0].split("=", 1)[1]
+    raise AssertionError("no Set-Cookie %s" % name)
+
+
+def csrf_of(resp):
+    match = re.search(r'name="?csrf"? value="([^"]+)"', resp.body.decode("utf-8"))
+    assert match, "no csrf field"
+    return match.group(1)
+
+
 def bearer(token):
     return {"Authorization": "Bearer " + token}
 
@@ -126,6 +146,28 @@ class ServerCase(unittest.TestCase):
             self.assertEqual(resp.code, 200, resp.body)
             results[source] = resp.json()
         return results
+
+    # ---- S2: viewers -----------------------------------------------------------------------
+    def login(self, login, password, app=None, addr="127.0.0.1"):
+        """The browser flow: GET /login (form token cookie), POST /login. Returns the response."""
+        app = app or self.app
+        form = call(app, "GET", "/login")
+        pre = form_cookie(form, "tlm_login")
+        body = urlencode({"csrf": pre, "login": login, "password": password})
+        return call(app, "POST", "/login", body, headers={"Cookie": "tlm_login=" + pre},
+                    environ_extra=dict(FORM, REMOTE_ADDR=addr))
+
+    def viewer(self, tenant_id, login, new_password="a long new password 1"):
+        """A viewer with a changed password and a live session; returns its Cookie header value."""
+        one_time = self.control.add_viewer(tenant_id, login)
+        resp = self.login(login, one_time)
+        self.assertEqual(resp.code, 303, resp.body)
+        cookie = "tlm_session=" + form_cookie(resp, "tlm_session")
+        page = call(self.app, "GET", "/password", headers={"Cookie": cookie})
+        body = urlencode({"csrf": csrf_of(page), "current": one_time, "new": new_password})
+        done = call(self.app, "POST", "/password", body, headers={"Cookie": cookie}, environ_extra=FORM)
+        self.assertEqual((done.code, done.headers.get("Location")), (303, "/"), done.body)
+        return cookie
 
     def get_json(self, token, path):
         resp = call(self.app, "GET", path, headers=bearer(token))
