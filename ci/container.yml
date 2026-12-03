@@ -1,0 +1,53 @@
+# S4: prove the image builds (base pinned by digest) and serves under waitress in its production configuration.
+# Kept here, inactive: GitHub refuses a push that adds .github/workflows/* from a token without the `workflow`
+# scope, and the team's gh token has only gist, read:org, repo (2026-12-03). To enable it, someone with such a token
+# runs: git mv ci/container.yml .github/workflows/container.yml
+# Build only: nothing is pushed to any registry, no secrets are used, the job can't write to the repo.
+name: container
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Unit tests (runner's Python, stdlib only)
+        run: python3 -m unittest discover -s tests -t .
+
+      - name: Build the image
+        run: |
+          docker build -t synthetics-telemetry:ci .
+          id=$(docker image inspect --format '{{.Id}}' synthetics-telemetry:ci)
+          echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
+          docker image inspect --format 'image {{.Id}} {{.Os}}/{{.Architecture}} user={{.Config.User}}' synthetics-telemetry:ci
+
+      - name: Run the container (https public URL, so waitress and Secure cookies)
+        run: |
+          docker run -d --name tlm-ci -p 127.0.0.1:8080:8080 -v tlm-ci-data:/data \
+            -e TELEMETRY_PUBLIC_URL=https://telemetry.ci.invalid synthetics-telemetry:ci
+          test "$(docker exec tlm-ci id -u)" = 10001
+
+      - name: Smoke (ingest one envelope, JSON twin, viewer login and GET /)
+        run: python3 tools/container_smoke.py http://127.0.0.1:8080 -- docker exec tlm-ci python -m telemetry --data /data
+
+      - name: Container log
+        if: always()
+        run: docker logs tlm-ci 2>&1 | tail -50 || true
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "image: \`${IMAGE_ID:-not built}\`" >> "$GITHUB_STEP_SUMMARY"
+          grep '^FROM' Dockerfile >> "$GITHUB_STEP_SUMMARY"

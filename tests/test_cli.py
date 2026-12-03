@@ -114,6 +114,13 @@ class ContainerFilesTest(unittest.TestCase):
         self.assertIn('ENTRYPOINT ["python", "-m", "telemetry", "--data", "/data"]', text)
         self.assertNotIn("--insecure-dev", re.sub(r"(?m)^#.*$", "", text))
 
+    def test_dockerfile_pins_every_base_image_by_digest(self):
+        """S4: a tag can move under us; every FROM names an image by its sha256 digest."""
+        froms = re.findall(r"(?mi)^FROM\s+(\S+)", self.read("Dockerfile"))
+        self.assertTrue(froms)
+        for image in froms:
+            self.assertRegex(image, r"@sha256:[0-9a-f]{64}$", image)
+
 
 if __name__ == "__main__":
     unittest.main()
