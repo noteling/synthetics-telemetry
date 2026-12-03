@@ -2,8 +2,9 @@
 
 A deployable telemetry server for teams of AI employees: what everyone is doing, who is stuck, and cost vs outcome per assignment.
 
-Status: S1 (ingest, storage, JSON views, isolation tests). See docs/brief.md and docs/contract.md.
+Status: S2 (S1 ingest, storage and JSON views; plus viewer login, HTML views, operator CLI, container). See
+docs/brief.md, docs/contract.md and docs/operating.md.
 
-Run the tests (Python 3.9+ stdlib only, no dependencies):
+Run the tests (Python 3.9+ stdlib only; the container adds waitress to serve):
 
     python3 -m unittest discover -s tests -t .

@@ -15,11 +15,14 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
+from . import passwords
 from .contract import ContractError, format_ts, payload_sha256, validate_line
 
 TENANT_ID_RE = re.compile(r"^t_[0-9a-f]{16}$")
 TOKEN_KINDS = ("ingest", "read")
 FUTURE_SKEW = timedelta(minutes=5)
+SESSION_DAYS = 14
+LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,63}$")
 
 CONTROL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS tenants (
@@ -28,6 +31,12 @@ CREATE TABLE IF NOT EXISTS tokens (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), kind TEXT NOT NULL,
   source_label TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
   revoked_at TEXT, last_used_at TEXT);
+CREATE TABLE IF NOT EXISTS viewers (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), login TEXT NOT NULL UNIQUE,
+  pw_hash TEXT NOT NULL, must_change INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, disabled_at TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash TEXT PRIMARY KEY, viewer_id TEXT NOT NULL REFERENCES viewers(id), csrf TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 """
 
 TENANT_SCHEMA = """
@@ -149,6 +158,133 @@ class Control(object):
 
     def touch(self, token_id, at):
         self.conn.execute("UPDATE tokens SET last_used_at = ? WHERE id = ?", (format_ts(at), token_id))
+
+    # ---- S2: tenants list, viewers and sessions ------------------------------------------
+    def tenants(self):
+        return [{"id": r[0], "name": r[1], "created_at": r[2], "disabled_at": r[3]} for r in self.conn.execute(
+            "SELECT id, name, created_at, disabled_at FROM tenants ORDER BY created_at, id")]
+
+    def add_viewer(self, tenant_id, login):
+        """A viewer of one tenant. Returns the one-time password (shown once); it must be changed at first login."""
+        if not LOGIN_RE.match(login or ""):
+            raise ValueError("login: lowercase letters, digits and . _ @ -, at most 64")
+        if not self.conn.execute("SELECT 1 FROM tenants WHERE id = ? AND disabled_at IS NULL",
+                                 (tenant_id,)).fetchone():
+            raise ValueError("no such tenant")
+        password = passwords.one_time_password()
+        try:
+            self.conn.execute(
+                "INSERT INTO viewers (id, tenant_id, login, pw_hash, must_change, created_at) VALUES (?, ?, ?, ?, 1, ?)",
+                ("v_" + secrets.token_hex(8), tenant_id, login, passwords.hash_password(password), format_ts(_now())))
+        except sqlite3.IntegrityError:
+            raise ValueError("login already exists")
+        return password
+
+    def disable_viewer(self, login):
+        """Disable a viewer and end every session of it at once. False when there is no such active viewer."""
+        conn = self.conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute("SELECT id FROM viewers WHERE login = ? AND disabled_at IS NULL", (login,)).fetchone()
+            if row is not None:
+                conn.execute("UPDATE viewers SET disabled_at = ? WHERE id = ?", (format_ts(_now()), row[0]))
+                conn.execute("DELETE FROM sessions WHERE viewer_id = ?", (row[0],))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        return row is not None
+
+    DUMMY_HASH = None
+
+    def check_login(self, login, password):
+        """{viewer_id, tenant_id, login, must_change} when the login and password match an active viewer of an
+        active tenant; None otherwise. A miss still costs one hash, so timing does not tell logins apart."""
+        row = self.conn.execute(
+            "SELECT v.id, v.tenant_id, v.login, v.pw_hash, v.must_change FROM viewers v "
+            "JOIN tenants t ON t.id = v.tenant_id "
+            "WHERE v.login = ? AND v.disabled_at IS NULL AND t.disabled_at IS NULL", (login,)).fetchone()
+        if row is None:
+            if Control.DUMMY_HASH is None:
+                Control.DUMMY_HASH = passwords.hash_password(secrets.token_urlsafe(16))
+            passwords.verify_password(password, Control.DUMMY_HASH)
+            return None
+        if not passwords.verify_password(password, row[3]):
+            return None
+        return {"viewer_id": row[0], "tenant_id": row[1], "login": row[2], "must_change": bool(row[4])}
+
+    def set_password(self, viewer_id, password, keep_session=None):
+        """New password; clears must_change and ends every other session of this viewer."""
+        passwords.check_new_password(password)
+        conn = self.conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("UPDATE viewers SET pw_hash = ?, must_change = 0 WHERE id = ?",
+                         (passwords.hash_password(password), viewer_id))
+            conn.execute("DELETE FROM sessions WHERE viewer_id = ? AND id_hash IS NOT ?",
+                         (viewer_id, token_sha(keep_session) if keep_session else None))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+    def new_session(self, viewer_id, now):
+        """Returns (cookie value, csrf). Only the cookie's hash is stored."""
+        cookie = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(32)
+        self.conn.execute("INSERT INTO sessions (id_hash, viewer_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+                          (token_sha(cookie), viewer_id, csrf, format_ts(now),
+                           format_ts(now + timedelta(days=SESSION_DAYS))))
+        return cookie, csrf
+
+    def session(self, cookie, now):
+        """Live session -> {session_id, viewer_id, tenant_id, login, must_change, csrf}; None when unknown, expired,
+        or its viewer or tenant is disabled. Sliding expiry: each use moves it SESSION_DAYS ahead."""
+        if not cookie:
+            return None
+        sha = token_sha(cookie)
+        row = self.conn.execute(
+            "SELECT s.viewer_id, v.tenant_id, v.login, v.must_change, s.csrf, s.expires_at FROM sessions s "
+            "JOIN viewers v ON v.id = s.viewer_id JOIN tenants t ON t.id = v.tenant_id "
+            "WHERE s.id_hash = ? AND v.disabled_at IS NULL AND t.disabled_at IS NULL", (sha,)).fetchone()
+        if row is None:
+            return None
+        if row[5] <= format_ts(now):
+            self.conn.execute("DELETE FROM sessions WHERE id_hash = ?", (sha,))
+            return None
+        self.conn.execute("UPDATE sessions SET expires_at = ? WHERE id_hash = ?",
+                          (format_ts(now + timedelta(days=SESSION_DAYS)), sha))
+        return {"session_id": "s_" + sha[:16], "viewer_id": row[0], "tenant_id": row[1], "login": row[2],
+                "must_change": bool(row[3]), "csrf": row[4]}
+
+    def end_session(self, cookie):
+        if cookie:
+            self.conn.execute("DELETE FROM sessions WHERE id_hash = ?", (token_sha(cookie),))
+
+    def delete_tenant(self, tenant_id):
+        """Remove a tenant: its control rows (tokens, viewers, sessions) and its file. Irreversible."""
+        if not TENANT_ID_RE.match(tenant_id or ""):
+            raise ValueError("bad tenant id")
+        conn = self.conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if not conn.execute("SELECT 1 FROM tenants WHERE id = ?", (tenant_id,)).fetchone():
+                raise ValueError("no such tenant")
+            conn.execute("DELETE FROM sessions WHERE viewer_id IN (SELECT id FROM viewers WHERE tenant_id = ?)",
+                         (tenant_id,))
+            conn.execute("DELETE FROM viewers WHERE tenant_id = ?", (tenant_id,))
+            conn.execute("DELETE FROM tokens WHERE tenant_id = ?", (tenant_id,))
+            conn.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        base = os.path.join(self.data_dir, "tenants", tenant_id + ".sqlite3")
+        for path in (base, base + "-wal", base + "-shm"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
 
 
 def _pad(seq):
@@ -326,6 +462,11 @@ class TenantStore(object):
             conn.execute("ROLLBACK")
             raise
         return len(ids)
+
+    def export_events(self):
+        """The raw log as stored, in arrival order: one canonical body per line (the operator's export-tenant)."""
+        for (body,) in self.conn.execute("SELECT body FROM events ORDER BY rowid"):
+            yield body
 
     def settings(self):
         out = dict(DEFAULT_SETTINGS)
