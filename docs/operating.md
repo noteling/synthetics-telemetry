@@ -42,3 +42,16 @@ All take `--data DIR` first (in the container: `docker exec <c> python -m teleme
   PBKDF2-HMAC-SHA256 with 600,000 iterations. The hash names its scheme.
   A data dir made in the container holds scrypt hashes, so its viewers can't log in on a host whose Python
   lacks `hashlib.scrypt`: serve it from the container (or a Python with scrypt), or re-add the viewers there.
+
+## Replay check of a Synthetics home (S3)
+`tools/extract.py` turns one Synthetics state file into contract NDJSON, and `tools/check_replay.py` checks it.
+Both open the file read-only in place (`file:...?mode=ro` plus `PRAGMA query_only=1`) and never copy it. They select
+only named columns and JSON paths, so bodies, notes, descriptions, memories and evidence never leave SQLite. The output
+keys must equal the allowlist, or the extract stops.
+```
+python3 -m tools.extract HOME/state.sqlite3 --from 2026-11-30T19:00:00Z --to 2026-12-03T19:00:00Z --human david
+python3 -m tools.check_replay HOME/state.sqlite3 /tmp/tlm-extract-XXXX/events.ndjson --from ... --to ...
+```
+The checker replays the NDJSON into a temporary server at clock TO. It compares cost, attributed cost, run count,
+the waiting set and the oldest blocker with its own SQL over the source, and exits 1 on any difference. The extract
+may name people or customers in titles: keep it out of the repo and delete it after the check.
