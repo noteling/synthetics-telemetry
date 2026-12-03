@@ -32,12 +32,19 @@ No editing, no commands, no chat in v1: it shows; it does not act.
   Real ROI = cost vs owner-confirmed value. Not built until v1 is used.
 
 ## Ingest (the contract Synthetics and any other client implements)
-HTTPS POST, JSON lines, per-tenant bearer token, idempotent by event id. Event types:
-- `employee.seen` {employee, name, role}
-- `work.upsert` {work_id, employee, title, status, priority, waiting_for, updated_at}
-- `work.done` {work_id, evidence:[{kind, ref, note}]}
-- `run.finished` {run_id, employee, started_at, finished_at, cost_usd, work_ids:[...]}
-- `question.opened` / `question.answered` {question_id, employee, to, work_id, at}
+HTTPS POST, JSON lines, one bearer token per source (per Synthetics home), idempotent by event id.
+The full contract, which supersedes the r0 list here, is docs/contract.md (v1, agreed in the server P0 review).
+Event types:
+- `employee.seen` {name, role, kind}
+- `work.upsert` {work_id, title, status, kind (assignment|routine), priority, waiting_for, wake_at, waiting_on,
+  assigned_by, updated_at}: the only event that sets status
+- `work.evidence` {work_id, items:[{level, kind, ref, note}]} (was `work.done`)
+- `run.started` {run_id, started_at, work_ids} (new: needed for "working now")
+- `run.ended` {run_id, started_at, ended_at, outcome, cost_usd (null = unknown), work_ids, attribution} (was
+  `run.finished`; a later one for the same run revises it, e.g. a cost backfill)
+- `question.opened` {question_id, to, to_kind, work_id, asked_at} / `question.closed` {question_id, outcome
+  (answered|closed|withdrawn), closed_at} (was `question.answered`)
+The employee is in the envelope. Unknown fields are rejected, and adding a field means contract v2.
 No message bodies, memories, transcripts or credentials are ever sent. Titles and
 waiting_for only (same rule as today's published work).
 
