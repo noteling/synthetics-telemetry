@@ -1,0 +1,75 @@
+"""Edge fixture: ingest results and every view equal the hand-written expected file."""
+import random
+import unittest
+
+from tests.helpers import ServerCase, fixture_expected
+
+
+class EdgeFixtureTest(ServerCase):
+    def setUp(self):
+        super(EdgeFixtureTest, self).setUp()
+        self.tokens = self.tenant("Alpha")
+        self.ingested = self.load_fixture(self.tokens, "A")
+        self.expected = fixture_expected("A")
+        self.maxDiff = None
+
+    def views(self):
+        read = self.tokens["read"]
+        return {
+            "now": self.get_json(read, "/v1/now.json"),
+            "assignments": self.get_json(read, "/v1/assignments.json"),
+            "diagnostics": self.get_json(read, "/v1/diagnostics.json"),
+        }
+
+    def test_ingest_results(self):
+        self.assertEqual(self.ingested, self.expected["ingest"])
+
+    def test_now(self):
+        self.assertEqual(self.views()["now"], self.expected["now"])
+
+    def test_assignments(self):
+        self.assertEqual(self.views()["assignments"], self.expected["assignments"])
+
+    def test_diagnostics(self):
+        self.assertEqual(self.views()["diagnostics"], self.expected["diagnostics"])
+
+    def test_late_old_upsert_keeps_current_title_and_status(self):
+        rows = {a["work_id"]: a for a in self.views()["assignments"]["assignments"]}
+        self.assertEqual(rows["w1"]["title"], "Build widget CANARY-A")
+        self.assertEqual(rows["w1"]["status"], "ready")
+
+    def test_resending_every_batch_is_all_duplicate(self):
+        # A 5xx retry resends the whole batch: nothing changes.
+        before = self.views()
+        again = self.load_fixture(self.tokens, "A")
+        self.assertEqual(again["emp-a"]["accepted"], 0)
+        self.assertEqual(again["emp-a"]["duplicate"], 20)
+        self.assertEqual(again["emp-b"], {"accepted": 0, "duplicate": 7, "rejected": []})
+        after = self.views()
+        # id_conflicts counts the second conflicting attempt too.
+        before["diagnostics"]["sources"][0]["id_conflicts"] = 2
+        self.assertEqual(after, before)
+
+    def test_rebuild_from_log_gives_same_views(self):
+        before = self.views()
+        self.open_store(self.tokens["tenant"]).rebuild()
+        self.assertEqual(self.views(), before)
+
+    def test_rebuild_in_any_order_gives_same_views(self):
+        before = self.views()
+        store = self.open_store(self.tokens["tenant"])
+        for seed in (1, 2, 3):
+            store.rebuild(order=lambda ids, seed=seed: random.Random(seed).sample(ids, len(ids)))
+            self.assertEqual(self.views(), before, "seed %d" % seed)
+        store.rebuild(order=lambda ids: list(reversed(ids)))
+        self.assertEqual(self.views(), before, "reversed")
+
+    def test_clamped_event_keeps_received_time(self):
+        store = self.open_store(self.tokens["tenant"])
+        row = store.conn.execute(
+            "SELECT occurred_at, clamped FROM events WHERE id = 'emp-a:19'").fetchone()
+        self.assertEqual(tuple(row), ("2026-12-03T12:00:00.000000Z", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

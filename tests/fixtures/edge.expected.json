@@ -1,0 +1,105 @@
+{
+  "_comment": "Hand-written from edge.ndjson, not generated. Clock 2026-12-03T12:00:00Z for both ingest and read. {T} is the tenant canary letter.",
+  "ingest": {
+    "emp-a": {"accepted": 19, "duplicate": 1, "rejected": [{"line": 19, "id": "emp-a:5", "error": "id_conflict", "retry": false}]},
+    "emp-b": {"accepted": 7, "duplicate": 0, "rejected": []},
+    "emp-c": {"accepted": 5, "duplicate": 0, "rejected": []},
+    "emp-d": {"accepted": 2, "duplicate": 0, "rejected": []}
+  },
+  "now": {
+    "as_of": "2026-12-03T12:00:00.000000Z",
+    "employees": [
+      {"employee": "emp-a", "name": "Ada CANARY-{T}", "state": "working", "since": "2026-12-03T11:50:00.000000Z",
+       "waiting_on": null,
+       "current": [{"work_id": "w2", "title": "Fix flake"}],
+       "oldest_blocker": {"work_id": "w2", "title": "Fix flake", "waiting_for": "answer from Bo",
+                          "since": "2026-12-02T08:45:00.000000Z", "wake_at": "2026-12-03T06:00:00.000000Z", "overdue": true},
+       "owner_questions": [{"question_id": "q2", "to": "owner", "work_id": "w2", "asked_at": "2026-12-02T09:00:00.000000Z", "age_s": 97200}],
+       "needs_human": true, "last_received_at": "2026-12-03T12:00:00.000000Z"},
+      {"employee": "emp-b", "name": "Bo", "state": "unknown", "since": "2026-12-03T08:00:00.000000Z",
+       "waiting_on": null,
+       "current": [{"work_id": "w10", "title": "Review PR CANARY-{T}"}],
+       "oldest_blocker": {"work_id": "w10", "title": "Review PR CANARY-{T}", "waiting_for": "CI rerun CANARY-{T}",
+                          "since": "2026-12-02T07:00:00.000000Z", "wake_at": "2026-12-04T00:00:00.000000Z", "overdue": false},
+       "owner_questions": [],
+       "needs_human": true, "last_received_at": "2026-12-03T12:00:00.000000Z"},
+      {"employee": "emp-c", "name": "Cy", "state": "waiting", "since": "2026-12-03T10:00:00.000000Z",
+       "waiting_on": "manager review",
+       "current": [{"work_id": "w20", "title": "Wait for review"}],
+       "oldest_blocker": {"work_id": "w20", "title": "Wait for review", "waiting_for": "manager review",
+                          "since": "2026-12-03T10:00:00.000000Z", "wake_at": null, "overdue": false},
+       "owner_questions": [],
+       "needs_human": false, "last_received_at": "2026-12-03T12:00:00.000000Z"},
+      {"employee": "emp-d", "name": "Dee", "state": "idle", "since": "2026-12-03T05:10:00.000000Z",
+       "waiting_on": null,
+       "current": [],
+       "oldest_blocker": null,
+       "owner_questions": [],
+       "needs_human": false, "last_received_at": "2026-12-03T12:00:00.000000Z"}
+    ]
+  },
+  "assignments": {
+    "as_of": "2026-12-03T12:00:00.000000Z",
+    "window_days": 7,
+    "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+    "assignments": [
+      {"work_id": "w1", "employee": "emp-a", "title": "Build widget CANARY-{T}", "priority": 50, "status": "ready",
+       "status_since": "2026-12-02T08:00:00.000000Z", "first_seen": "2026-12-01T09:00:00.000000Z", "age_s": 183600,
+       "done_at": null, "cost_usd": 8.5, "cost_by_attribution": {"recorded": 4.0, "inferred": 4.5},
+       "sessions": 3, "unknown_cost_sessions": 0,
+       "evidence": [{"level": "observed", "kind": "pr", "ref": "https://github.com/example/widget/pull/1", "note": "merged", "link": true}],
+       "flags": {"open_and_burning": false, "done_without_evidence": null}},
+      {"work_id": "w2", "employee": "emp-a", "title": "Fix flake", "priority": 40, "status": "waiting",
+       "status_since": "2026-12-02T08:45:00.000000Z", "first_seen": "2026-12-02T08:45:00.000000Z", "age_s": 98100,
+       "done_at": null, "cost_usd": 3.0, "cost_by_attribution": {"recorded": 0.0, "inferred": 3.0},
+       "sessions": 1, "unknown_cost_sessions": 0, "evidence": [],
+       "flags": {"open_and_burning": false, "done_without_evidence": null}},
+      {"work_id": "w10", "employee": "emp-b", "title": "Review PR CANARY-{T}", "priority": 60, "status": "waiting",
+       "status_since": "2026-12-02T07:00:00.000000Z", "first_seen": "2026-12-02T07:00:00.000000Z", "age_s": 104400,
+       "done_at": null, "cost_usd": 12.0, "cost_by_attribution": {"recorded": 12.0, "inferred": 0.0},
+       "sessions": 1, "unknown_cost_sessions": 0, "evidence": [],
+       "flags": {"open_and_burning": true, "done_without_evidence": null}},
+      {"work_id": "w11", "employee": "emp-b", "title": "Ship docs", "priority": null, "status": "done",
+       "status_since": "2026-12-02T14:00:00.000000Z", "first_seen": "2026-12-02T14:00:00.000000Z", "age_s": 79200,
+       "done_at": "2026-12-02T14:00:00.000000Z", "cost_usd": 0.0, "cost_by_attribution": {"recorded": 0.0, "inferred": 0.0},
+       "sessions": 0, "unknown_cost_sessions": 0, "evidence": [],
+       "flags": {"open_and_burning": false, "done_without_evidence": "missing"}},
+      {"work_id": "w20", "employee": "emp-c", "title": "Wait for review", "priority": 10, "status": "waiting",
+       "status_since": "2026-12-03T10:00:00.000000Z", "first_seen": "2026-12-03T10:00:00.000000Z", "age_s": 7200,
+       "done_at": null, "cost_usd": 0.0, "cost_by_attribution": {"recorded": 0.0, "inferred": 0.0},
+       "sessions": 1, "unknown_cost_sessions": 1, "evidence": [],
+       "flags": {"open_and_burning": false, "done_without_evidence": null}},
+      {"work_id": "w21", "employee": "emp-c", "title": "Hotfix", "priority": null, "status": "done",
+       "status_since": "2026-12-02T20:00:00.000000Z", "first_seen": "2026-12-02T20:00:00.000000Z", "age_s": 57600,
+       "done_at": "2026-12-02T20:00:00.000000Z", "cost_usd": 0.0, "cost_by_attribution": {"recorded": 0.0, "inferred": 0.0},
+       "sessions": 0, "unknown_cost_sessions": 0,
+       "evidence": [{"level": "override", "kind": "other", "ref": "operator-override", "note": "closed by operator", "link": false}],
+       "flags": {"open_and_burning": false, "done_without_evidence": "override"}}
+    ],
+    "upkeep": [
+      {"employee": "emp-a", "works": 1, "cost_usd": 0.5, "sessions": 1, "unknown_cost_sessions": 0}
+    ],
+    "employees": [
+      {"employee": "emp-a", "total_usd": 12.0, "attributed_usd": 12.0, "unattributed_usd": 0.0, "unknown_cost_sessions": 0, "sessions": 4, "done": 0, "cost_per_done_usd": null},
+      {"employee": "emp-b", "total_usd": 14.0, "attributed_usd": 12.0, "unattributed_usd": 2.0, "unknown_cost_sessions": 0, "sessions": 2, "done": 1, "cost_per_done_usd": 0.0},
+      {"employee": "emp-c", "total_usd": 0.0, "attributed_usd": 0.0, "unattributed_usd": 0.0, "unknown_cost_sessions": 1, "sessions": 1, "done": 1, "cost_per_done_usd": 0.0},
+      {"employee": "emp-d", "total_usd": 0.2, "attributed_usd": 0.0, "unattributed_usd": 0.2, "unknown_cost_sessions": 0, "sessions": 1, "done": 0, "cost_per_done_usd": null}
+    ],
+    "days": [
+      {"employee": "emp-a", "day": "2026-12-01", "cost_usd": 4.0, "sessions": 1, "unknown_cost_sessions": 0, "done": 0},
+      {"employee": "emp-a", "day": "2026-12-02", "cost_usd": 8.0, "sessions": 3, "unknown_cost_sessions": 0, "done": 0},
+      {"employee": "emp-b", "day": "2026-12-02", "cost_usd": 14.0, "sessions": 2, "unknown_cost_sessions": 0, "done": 1},
+      {"employee": "emp-c", "day": "2026-12-02", "cost_usd": 0.0, "sessions": 0, "unknown_cost_sessions": 0, "done": 1},
+      {"employee": "emp-c", "day": "2026-12-03", "cost_usd": 0.0, "sessions": 1, "unknown_cost_sessions": 1, "done": 0},
+      {"employee": "emp-d", "day": "2026-12-03", "cost_usd": 0.2, "sessions": 1, "unknown_cost_sessions": 0, "done": 0}
+    ]
+  },
+  "diagnostics": {
+    "sources": [
+      {"source": "emp-a", "events": 19, "last_seq": 19, "last_received_at": "2026-12-03T12:00:00.000000Z", "id_conflicts": 1, "clamped": 1, "gaps": []},
+      {"source": "emp-b", "events": 7, "last_seq": 8, "last_received_at": "2026-12-03T12:00:00.000000Z", "id_conflicts": 0, "clamped": 0, "gaps": [{"from": 4, "to": 4}]},
+      {"source": "emp-c", "events": 5, "last_seq": 5, "last_received_at": "2026-12-03T12:00:00.000000Z", "id_conflicts": 0, "clamped": 0, "gaps": []},
+      {"source": "emp-d", "events": 2, "last_seq": 2, "last_received_at": "2026-12-03T12:00:00.000000Z", "id_conflicts": 0, "clamped": 0, "gaps": []}
+    ]
+  }
+}
