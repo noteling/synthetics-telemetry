@@ -278,6 +278,21 @@ class ExtractTest(unittest.TestCase):
         key = store.conn.execute("SELECT seen_key FROM employees WHERE id = ?", (EMP,)).fetchone()[0]
         self.assertTrue(key.startswith("2026-12-04T00:00:00"), key)  # the seen time moved to the second TO
 
+    def test_library_call_refuses_a_non_utc_window(self):
+        # Codex S3 low (event-d44b7866): the CLI's TS_RE check also guards a direct extract() call, before any read.
+        class NoRead:
+            def execute(self, *args):
+                raise AssertionError("the home was read")
+
+        for frm, to in ((FROM, "2026-12-04T01:00:00+01:00"), (FROM, "2026-12-04T01:00:00"), (FROM, None),
+                        ("2026-11-30T19:00:00-05:00", TO)):
+            with self.assertRaises(ValueError) as caught:
+                extract.extract(NoRead(), frm, to)
+            self.assertIn("RFC 3339 UTC", str(caught.exception))
+        conn = extract.open_readonly(self.home)
+        self.addCleanup(conn.close)
+        events, _ = extract.extract(conn, FROM, "2026-12-04T00:00:00+00:00")
+        self.assertTrue(events)
 
 if __name__ == "__main__":
     unittest.main()

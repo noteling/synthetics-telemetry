@@ -116,7 +116,13 @@ def _json_list(text):
 
 
 def extract(conn, frm, to, source=None, humans=()):
-    """[(envelope dict)] in emit order, and a summary dict."""
+    """[(envelope dict)] in emit order, and a summary dict. FROM and TO are RFC 3339 UTC (Z or +00:00): the window
+    compares them as text with stored UTC times, and TO names the employee.seen id. Anything else raises ValueError
+    before the home is read (the CLI checks the same rule)."""
+    for name, value in (("FROM", frm), ("TO", to)):
+        if not isinstance(value, str) or not TS_RE.match(value):
+            raise ValueError("%s must be an RFC 3339 UTC timestamp (Z or +00:00), e.g. 2026-11-30T19:00:00Z; got %r"
+                             % (name, value))
     summary = {"clipped": {}, "skipped": {}}
     skipped = summary["skipped"]
 
