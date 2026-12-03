@@ -9,7 +9,8 @@ usage: python3 -m tools.extract STATE_FILE --from TS --to TS [--source ID] [--hu
 - Output: DIR/events.ndjson (DIR from mkdtemp unless --out names a new directory), mode 0600, never overwritten.
 
 What it emits for the window FROM..TO (UTC):
-- employee.seen for the home's identity;
+- employee.seen for the home's identity at TO; envelope id `<employee>:seen:<TO>` (TO in Z form), so each periodic
+  extract sends a new id and the server's seen time moves instead of rejecting a reused id as id_conflict;
 - work.upsert for every work.* audit row up to TO (each row is the work's full public state at that time, so the
   rows are its status history); envelope id `<employee>:<audit seq>`;
 - run.ended for runs that ended (finished/failed/interrupted) in FROM..TO. work_ids come from the run_works table
@@ -132,7 +133,8 @@ def extract(conn, frm, to, source=None, humans=()):
             e["seq"] = seq
         out.append(e)
 
-    env("%s:seen" % emp_id, "employee.seen", to,
+    seen_at = to[:-6] + "Z" if to.endswith("+00:00") else to  # one id per instant, and ID_RE has no '+'
+    env("%s:seen:%s" % (emp_id, seen_at), "employee.seen", seen_at,
         {"name": _clip(name or emp_id, 120, summary["clipped"], "name"), "role": _clip(role, 120, summary["clipped"],
                                                                                          "role"), "kind": "employee"})
 

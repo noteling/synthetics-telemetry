@@ -11,7 +11,10 @@ import tempfile
 import unittest
 from unittest import mock
 
+from datetime import datetime, timezone
+
 from telemetry.contract import validate_line
+from telemetry.store import Control, TenantStore
 from tools import check_replay, extract
 
 SECRET = "CANARY-BODY-7f3a"
@@ -248,6 +251,33 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(rc, 1, text)
         self.assertIn("waiting set          OK", text)
         self.assertIn("oldest blocker       DIFF", text)
+
+    def test_periodic_extracts_with_different_to_ingest_cleanly(self):
+        # F2 (S3 review): a fixed employee.seen id with occurred_at = TO made every extract after the first an
+        # id_conflict. Two extracts, the second later and with TO in +00:00 form, go into one server.
+        conn = extract.open_readonly(self.home)
+        self.addCleanup(conn.close)
+        first, _ = extract.extract(conn, FROM, TO)
+        second, _ = extract.extract(conn, FROM, "2026-12-04T00:00:00+00:00")
+        data_dir = os.path.join(self.dir, "server")
+        os.mkdir(data_dir)
+        control = Control(data_dir)
+        self.addCleanup(control.close)
+        store = TenantStore(data_dir, control.add_tenant("periodic"))
+        self.addCleanup(store.close)
+        now = datetime(2026, 12, 4, 1, 0, tzinfo=timezone.utc)
+        for events in (first, second):
+            lines = [json.dumps(e, sort_keys=True) for e in events]
+            result = store.ingest(lines, EMP, now)
+            self.assertEqual(result["rejected"], [])
+        self.assertEqual(store.conn.execute("SELECT COALESCE(SUM(n), 0) FROM diag_counters "
+                                            "WHERE name = 'id_conflicts'").fetchone()[0], 0)
+        seen = [e for e in second if e["type"] == "employee.seen"]
+        self.assertEqual([(e["id"], e["occurred_at"]) for e in seen],
+                         [(EMP + ":seen:2026-12-04T00:00:00Z", "2026-12-04T00:00:00Z")])
+        key = store.conn.execute("SELECT seen_key FROM employees WHERE id = ?", (EMP,)).fetchone()[0]
+        self.assertTrue(key.startswith("2026-12-04T00:00:00"), key)  # the seen time moved to the second TO
+
 
 if __name__ == "__main__":
     unittest.main()
