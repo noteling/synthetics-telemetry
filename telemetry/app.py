@@ -14,12 +14,13 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
 from . import auth, pages, views
-from .store import Control
+from .store import LOGIN_RE, Control
 
 MAX_LINES = 500
 MAX_BYTES = 512 * 1024
 MAX_FORM_BYTES = 4096
 LOGIN_RATE = (5.0 / 60.0, 5.0)  # 5 attempts per minute, per login and per client address
+LOGIN_MAX_KEYS = 10000  # login-limiter buckets kept at once (L1: the form is public)
 
 Route = namedtuple("Route", "method path handler auth shows_canary")
 
@@ -194,17 +195,27 @@ ROUTES = [
 
 
 class RateLimiter(object):
-    """Token bucket per key, on the app clock."""
+    """Token bucket per key, on the app clock. At most max_keys buckets: a new key first drops the buckets that have
+    refilled (a full bucket is the same as none); if every bucket is still draining, the new key is refused."""
 
-    def __init__(self, rate, burst):
+    def __init__(self, rate, burst, max_keys=None):
         self.rate, self.burst = float(rate), float(burst)
+        self.max_keys = max_keys
         self.buckets = {}
         self.lock = threading.Lock()
 
+    def _level(self, key, now):
+        level, last = self.buckets.get(key, (self.burst, now))
+        return min(self.burst, level + (now - last).total_seconds() * self.rate)
+
     def take(self, key, now):
         with self.lock:
-            level, last = self.buckets.get(key, (self.burst, now))
-            level = min(self.burst, level + (now - last).total_seconds() * self.rate)
+            if self.max_keys is not None and key not in self.buckets and len(self.buckets) >= self.max_keys:
+                for k in [k for k in self.buckets if self._level(k, now) >= self.burst]:
+                    del self.buckets[k]
+                if len(self.buckets) >= self.max_keys:
+                    return max(1, int(1.0 / self.rate + 0.999))
+            level = self._level(key, now)
             if level < 1.0:
                 self.buckets[key] = (level, now)
                 return max(1, int((1.0 - level) / self.rate + 0.999))
@@ -218,7 +229,7 @@ class App(object):
         self.control = Control(data_dir)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.limiter = RateLimiter(rate_per_s, burst)
-        self.login_limiter = RateLimiter(*LOGIN_RATE)
+        self.login_limiter = RateLimiter(*LOGIN_RATE, max_keys=LOGIN_MAX_KEYS)
         self.secure_cookies = secure_cookies
 
     def close(self):
@@ -235,11 +246,15 @@ class App(object):
         return "; ".join(parts)
 
     def login_limited(self, login, environ):
-        """Every login or password attempt takes one token from the login's bucket and the address's bucket."""
+        """Every login or password attempt takes one token from the address's bucket, then (when the address may try)
+        one from the login's bucket. Only a well-formed login gets a bucket: anything else can't name a viewer, so
+        the caller refuses it without one (L1: the public form must not grow the table with arbitrary strings)."""
         now = self.clock()
-        by_login = self.login_limiter.take("login:" + login, now)
-        by_addr = self.login_limiter.take("addr:" + (environ.get("REMOTE_ADDR") or "?"), now)
-        return bool(by_login or by_addr)
+        if self.login_limiter.take("addr:" + (environ.get("REMOTE_ADDR") or "?"), now):
+            return True
+        if not LOGIN_RE.match(login or ""):
+            return False
+        return bool(self.login_limiter.take("login:" + login, now))
 
     def __call__(self, environ, start_response):
         status, body, headers = self.handle(environ)

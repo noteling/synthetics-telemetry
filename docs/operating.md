@@ -36,6 +36,9 @@ All take `--data DIR` first (in the container: `docker exec <c> python -m teleme
   Logout, password change (other sessions), viewer disable and tenant disable end sessions at once.
 - Every POST carries a CSRF token: the login form a double-submit cookie, logout and password change the session's.
 - Login and password attempts: 5 per minute per login and per client address (behind a proxy the address is the
-  proxy's, so the per-login limit is the one that holds).
+  proxy's, so the per-login limit is the one that holds). Only a well-formed login gets a bucket, and the limiter
+  keeps at most 10,000 buckets: refilled ones are dropped, and while all are draining a new address waits.
 - Password hashes: scrypt (n=2^14, r=8, p=1); on a Python without `hashlib.scrypt` (macOS system 3.9)
   PBKDF2-HMAC-SHA256 with 600,000 iterations. The hash names its scheme.
+  A data dir made in the container holds scrypt hashes, so its viewers can't log in on a host whose Python
+  lacks `hashlib.scrypt`: serve it from the container (or a Python with scrypt), or re-add the viewers there.
