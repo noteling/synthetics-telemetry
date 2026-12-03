@@ -197,6 +197,7 @@ def _check_fields(obj, fields, prefix):
         if key not in obj:
             if spec["required"]:
                 raise ContractError("schema: missing %s%s" % (prefix, key))
+            out[key] = None  # absent == null: one canonical payload, and every reader may index the key
             continue
         value = obj[key]
         if value is None:

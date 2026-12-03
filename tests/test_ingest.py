@@ -62,6 +62,24 @@ class IngestTest(ServerCase):
         diag = self.get_json(self.tokens["read"], "/v1/diagnostics.json")
         self.assertEqual(diag["sources"][0]["id_conflicts"], 1)
 
+    def test_absent_optional_fields_are_accepted_like_null(self):
+        # contract: "opt" fields may be absent or null. seq is optional in the envelope (found by the S3 replay).
+        types = ("employee.seen", "work.upsert", "work.evidence", "run.started", "run.ended", "question.opened",
+                 "question.closed")
+        lines = []
+        for i, type_ in enumerate(types, 1):
+            obj = envelope(type_)
+            obj["id"] = "emp-a:n%d" % i
+            del obj["seq"]
+            lines.append(json.dumps(obj))
+        resp = self.ingest(self.tokens["emp-a"], lines)
+        self.assertEqual(resp.code, 200, resp.body)
+        self.assertEqual(resp.json()["accepted"], len(types))
+        # the same event with seq null is the same payload: a duplicate, not an id_conflict
+        obj = json.loads(lines[1])
+        obj["seq"] = None
+        self.assertEqual(self.ingest(self.tokens["emp-a"], [json.dumps(obj)]).json()["duplicate"], 1)
+
     def test_too_many_lines_is_413_and_nothing_stored(self):
         resp = self.ingest(self.tokens["emp-a"], [ev(i) for i in range(1, 502)])
         self.assertEqual(resp.code, 413)
