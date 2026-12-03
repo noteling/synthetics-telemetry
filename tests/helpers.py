@@ -46,7 +46,7 @@ class Response(object):
         return json.loads(self.body.decode("utf-8"))
 
 
-def call(app, method, path, body=b"", headers=None, query=""):
+def call(app, method, path, body=b"", headers=None, query="", environ_extra=None):
     if isinstance(body, str):
         body = body.encode("utf-8")
     environ = {
@@ -68,6 +68,7 @@ def call(app, method, path, body=b"", headers=None, query=""):
     }
     if body:
         environ["CONTENT_TYPE"] = "application/x-ndjson"
+    environ.update(environ_extra or {})
     for key, value in (headers or {}).items():
         environ["HTTP_" + key.upper().replace("-", "_")] = value
     captured = {}

@@ -33,6 +33,8 @@ def _ingest(app, scope, environ):
         length = int(environ.get("CONTENT_LENGTH") or "")
     except ValueError:
         raise HTTPError(411, "content length required")
+    if length < 0:
+        raise HTTPError(400, "content length must not be negative")
     if length > MAX_BYTES:
         raise HTTPError(413, "batch larger than %d bytes" % MAX_BYTES)
     ctype = (environ.get("CONTENT_TYPE") or "application/x-ndjson").split(";")[0].strip()

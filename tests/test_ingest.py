@@ -73,6 +73,13 @@ class IngestTest(ServerCase):
         self.assertEqual(resp.code, 413)
         self.assertEqual(self.count(), 0)
 
+    def test_negative_content_length_is_400_and_body_not_read(self):
+        big = ev(1) + "\n" + (" " * (600 * 1024))
+        resp = call(self.app, "POST", "/v1/ingest", big, bearer(self.tokens["emp-a"]),
+                    environ_extra={"CONTENT_LENGTH": "-1"})
+        self.assertEqual(resp.code, 400)
+        self.assertEqual(self.count(), 0)
+
     def test_no_or_bad_token_is_401(self):
         self.assertEqual(call(self.app, "POST", "/v1/ingest", ev(1)).code, 401)
         self.assertEqual(call(self.app, "POST", "/v1/ingest", ev(1), bearer("tlm_ingest_nope")).code, 401)
