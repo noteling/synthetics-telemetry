@@ -2,6 +2,7 @@
 
 ## Deploy
 One container, one volume. HTTP on port 8080 behind a proxy or platform that terminates TLS.
+Hosting options, TLS, backups and the base-image digest refresh: `docs/deploy.md`.
 
     docker build -t synthetics-telemetry .
     docker run -d -p 8080:8080 -v telemetry-data:/data \
