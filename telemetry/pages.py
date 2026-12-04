@@ -92,6 +92,7 @@ PILL = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working":
         "unknown": "Health unknown"}
 DOT = {"red": "\U0001f534", "yellow": "\U0001f7e1", "green": "\U0001f7e2", "grey": "⚪"}
 NOTHING = "Nothing needed from you."
+ANSWER_IN = "in Telegram"  # where David answers an agent's question (Codex, 12-04)
 UNKNOWN = "This one runs an older version that doesn't report its health."
 
 
@@ -161,6 +162,15 @@ def _age(seconds):
     if seconds is None:
         return ""
     return "just now" if int(seconds) < 60 else "%s ago" % _dur(seconds)
+
+
+def _asked(q):
+    """One question to the viewer as plain words: what it is about (its assignment's cleaned title; under 3 words
+    left after cleaning reads 'a question') and how long ago it was asked. The question's own text is never here:
+    the contract does not carry it (no message bodies)."""
+    about = plain(q.get("work_title"))
+    about = "about " + about if len(about.split()) >= 3 else "a question"
+    return "%s, asked %s" % (about, _age(q["age_s"]))
 
 
 def _usd(x):
@@ -349,10 +359,11 @@ def now_page(view, login, csrf, names=None):
                 esc(_dur(q["age_s"])), esc(_name(q["to"], names)))))
         # One line works out whether the viewer is needed: an open question to them, else "Nothing needed from you."
         # A health warning or a past-due wait already says what to do, so it stands in for the "nothing" line.
-        for q in mine:
-            about = plain(q.get("work_title"))
-            facts.append(("For you", '<p class="todo">Needs your answer: %s, open %s.</p>' % (
-                esc("about " + about if about else "a question"), esc(_dur(q["age_s"])))))
+        if len(mine) == 1:
+            facts.append(("For you", '<p class="todo">Needs your answer (%s): %s.</p>' % (ANSWER_IN, esc(_asked(mine[0])))))
+        elif mine:
+            facts.append(("For you", '<p class="todo">%d questions need your answer (%s):</p><ul class="plain">%s</ul>' % (
+                len(mine), ANSWER_IN, "".join("<li>%s</li>" % esc(_asked(q)) for q in mine))))
         if not mine and not lines and not (b and b["overdue"]):
             facts.append(("For you", '<p class="todo">%s</p>' % NOTHING))
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
