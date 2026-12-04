@@ -27,8 +27,9 @@ class EdgeFixtureTest(ServerCase):
     def test_now(self):
         # Now v2 adds keys only; every v1 field and the v1 order are unchanged for a v1-only tenant (T2).
         now = self.views()["now"]
-        waits, ons = {}, {}
+        waits, ons, rows = {}, {}, {}
         for card in now["employees"]:
+            rows[card["employee"]] = card.pop("row_level")
             self.assertEqual(card.pop("health"), {"state": "unknown", "level": "grey", "since": None, "detail": None,
                                                   "reason": "health unknown (client v1)"}, card["employee"])
             waits[card["employee"]] = [q["question_id"] for q in card.pop("agent_waits")]
@@ -39,6 +40,8 @@ class EdgeFixtureTest(ServerCase):
         # q2 to the owner, and a human question outranks an agent one for the blocker label.
         self.assertEqual(waits, {"emp-a": ["q1"], "emp-b": [], "emp-c": [], "emp-d": []})
         self.assertEqual(ons.get("emp-a"), "human")
+        # r1: the agent wait turns emp-a's grey (v1-only) row amber; emp-a stays first on its owner question
+        self.assertEqual(rows, {"emp-a": "yellow", "emp-b": "grey", "emp-c": "grey", "emp-d": "grey"})
 
     def test_assignments(self):
         self.assertEqual(self.views()["assignments"], self.expected["assignments"])
