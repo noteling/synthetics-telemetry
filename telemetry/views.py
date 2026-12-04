@@ -175,6 +175,12 @@ def classify_health(obs, ended, open_run_at, now, limits):
     return verdict("idle", "green", "idle", since)
 
 
+def _asked_for(questions, work):
+    """The open questions a waiting work waits on: linked by work_id or named in its waiting_on."""
+    named = json.loads(work["waiting_on"] or "[]")
+    return [q for q in questions if q["work_id"] == work["work_id"] or q["question_id"] in named]
+
+
 def now_view(store, now):
     conn = store.conn
     now_s = format_ts(now)
@@ -245,9 +251,29 @@ def now_view(store, now):
         mine_q = open_qs.get(eid, [])
         if blocker is not None:
             b = blockers[0]
-            on = {q["to_kind"] for q in mine_q
-                  if q["work_id"] == b["work_id"] or q["question_id"] in json.loads(b["waiting_on"] or "[]")}
+            on = {q["to_kind"] for q in _asked_for(mine_q, b)}
             blocker["on"] = "human" if "human" in on else ("agent" if "employee" in on else "unclassified")
+        # Status pages: the Blocked line is only about the card's own Assignment (the works in `current`), and only
+        # when that work waits on something: a question, or a reason with no date. A dated wait is not a block.
+        # oldest_blocker above keeps its JSON meaning.
+        blocked = None
+        by_id = {w["work_id"]: w for w in mine}
+        for cw in current:
+            w = by_id.get(cw["work_id"])
+            if w is None or w["status"] != "waiting" or w["kind"] != "assignment":
+                continue
+            qs = _asked_for(mine_q, w)
+            if w["wake_at"] is not None and not qs:
+                continue
+            kinds = {q["to_kind"] for q in qs}
+            blocked = {"work_id": w["work_id"], "title": w["title"], "waiting_for": w["waiting_for"],
+                       "since": w["status_since"], "wake_at": w["wake_at"],
+                       "overdue": w["wake_at"] is not None and w["wake_at"] < now_s,
+                       "on": "human" if "human" in kinds else ("agent" if "employee" in kinds else "unclassified"),
+                       "to": sorted({q["to"] for q in qs if q["to_kind"] == "human"})}
+            break
+        for q in owner_q:
+            q["work_title"] = titles.get(q["work_id"])
         # The session the health verdict sees: an open run that started after the last ended one (an older open
         # start whose end never arrived is not the current session).
         ended = ended_runs.get(eid, [])
@@ -264,7 +290,7 @@ def now_view(store, now):
             row_level = "yellow"
         cards.append({
             "employee": eid, "name": emp["name"], "state": state, "since": since, "waiting_on": waiting_on,
-            "current": current, "oldest_blocker": blocker, "owner_questions": owner_q,
+            "current": current, "oldest_blocker": blocker, "blocked": blocked, "owner_questions": owner_q,
             "needs_human": needs_human, "last_received_at": emp["last_received_at"],
             "health": health, "row_level": row_level, "agent_waits": a2a})
 

@@ -83,6 +83,7 @@ label{display:block;font-size:.9em;color:var(--muted);margin:12px 0 4px}
 input{font:inherit;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);
 background:var(--bg);color:var(--fg)}
 input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+details.finished{margin-top:18px}details.finished>summary{cursor:pointer;font-weight:600;margin-bottom:8px}
 .error{background:var(--red-bg);color:var(--red);border-radius:8px;padding:8px 12px}
 @media (max-width:640px){.wide{display:none}.top-in{gap:8px}main{padding:14px}}
 """
@@ -300,11 +301,12 @@ def now_page(view, login, csrf, names=None):
         elif h["state"] == "unknown":  # grey: not a warning, but David should know what the pill means
             lines.append('<div class="reason">%s</div><p class="todo">%s</p>' % (esc(UNKNOWN), esc(NOTHING)))
         facts = []
-        b = c["oldest_blocker"]
-        # one waiting statement per card, the most specific one: Blocked (assignment, what, on whom) wins over
-        # Doing's "Waiting for ..." and over an agent wait on the same assignment
+        b = c.get("blocked")
+        # one waiting statement per card, the most specific one: Blocked (the card's own assignment, what, on whom)
+        # wins over Doing's "Waiting for ..." and over an agent wait on the same assignment
         waits = c.get("agent_waits", [])
         folded = [q for q in waits if b and q.get("work_id") == b.get("work_id")]
+        mine = [q for q in c["owner_questions"] if login is not None and q["to"] == login]
         if c["state"] == "waiting":
             state = "Waiting"
             if c["waiting_on"] and not b:
@@ -329,14 +331,25 @@ def now_page(view, login, csrf, names=None):
                 text += ' <span class="tag">past its expected time</span>'
             if folded:
                 text += ' <span class="tag amber">slow reply</span>'
-            todo = {"human": "A person has to answer before it can go on.", "agent": NOTHING}.get(
-                b.get("on"), NOTHING + " Unless the waiting reason names you.")
+            others = [t for t in b.get("to", []) if t != login]
             if b["overdue"]:
                 todo = "It expected to move on by now. Ask its manager whether it is stuck."
-            facts.append(("Blocked", text + '<p class="todo">%s</p>' % esc(todo)))
+            elif b.get("on") == "human" and others:
+                todo = "It needs an answer from %s. %s" % (" and ".join(_name(t, names) for t in others), NOTHING)
+            elif b.get("on") == "human" and b.get("to"):
+                todo = None  # the viewer's own "Needs your answer" line says it
+            else:
+                todo = NOTHING
+            facts.append(("Blocked", text + ('<p class="todo">%s</p>' % esc(todo) if todo else "")))
+        for q in mine:
+            about = plain(q.get("work_title"))
+            facts.append(("For you", '<p class="todo">Needs your answer: %s, open %s.</p>' % (
+                esc("about " + about if about else "a question"), esc(_dur(q["age_s"])))))
         for q in c["owner_questions"]:
-            facts.append(("Question", 'asked %s a question %s<p class="todo">If that\'s you, answer it.</p>' % (
-                esc(_name(q["to"], names)), esc(_age(q["age_s"])))))
+            if q in mine:
+                continue
+            facts.append(("Question", 'asked %s a question %s<p class="todo">%s</p>' % (
+                esc(_name(q["to"], names)), esc(_age(q["age_s"])), NOTHING)))
         for q in waits:
             if q in folded:
                 continue
@@ -370,7 +383,7 @@ def assignments_page(view, login, csrf, names=None):
     names = names or {}
     as_of = view["as_of"]
     s = view["settings"]
-    rows = []
+    rows, finished = [], []
     for r in view["assignments"]:
         notes = []
         if r["flags"]["open_and_burning"]:
@@ -402,9 +415,20 @@ def assignments_page(view, login, csrf, names=None):
                         esc(_name(r["employee"], names)), esc(plain(r["title"]) or "An untitled assignment"),
                         "".join(notes), esc(STATUS.get(r["status"], "Unclear")), _rel(r["status_since"], as_of),
                         esc(_age(r["age_s"])), cost, "; ".join(outcome)))
-    table = ('<div class="table"><table><thead><tr><th>Employee</th><th>Assignment</th><th>Status</th>'
-             '<th class="wide num">Started</th><th class="num">Cost so far</th><th class="wide">Result</th></tr>'
-             '</thead><tbody>%s</tbody></table></div>' % "".join(rows))
+        if r["status"] in ("done", "cancelled"):
+            row = rows.pop()
+            age = _secs(as_of, r["status_since"])
+            if age is not None and age <= view["window_days"] * 86400:
+                finished.append((r["status_since"], row))
+    head = ('<div class="table"><table><thead><tr><th>Employee</th><th>Assignment</th><th>Status</th>'
+            '<th class="wide num">Started</th><th class="num">Cost so far</th><th class="wide">Result</th></tr>'
+            '</thead><tbody>%s</tbody></table></div>')
+    # open work first; finished work of the window collapsed below it, newest first; older finished work is left out
+    table = head % "".join(rows) if rows else '<p class="empty muted">Nothing open.</p>'
+    if finished:
+        finished.sort(key=lambda f: f[0], reverse=True)
+        table += ('<details class="finished"><summary>Finished (last %d days)</summary>%s</details>'
+                  % (view["window_days"], head % "".join(row for _, row in finished)))
     emps = "".join('<tr><td>%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
                    '<td class="num">%d</td><td class="num">%s</td></tr>' % (
                        esc(_name(e["employee"], names)), esc(_usd(e["total_usd"])), esc(_usd(e["unattributed_usd"])),
