@@ -71,6 +71,11 @@ def _employees(conn):
         "SELECT id, COALESCE(name, id), last_received_at FROM employees WHERE kind = 'employee' ORDER BY id")]
 
 
+def display_names(store):
+    """id -> name for every employee and human the tenant has seen (pages show names, never IDs)."""
+    return {i: n for i, n in store.conn.execute("SELECT id, name FROM employees WHERE name IS NOT NULL AND name != ''")}
+
+
 AI_FAILURES = ("provider_quota", "provider_outage", "provider_auth", "timeout")
 LEVEL_TIER = {"red": 1, "yellow": 2}
 

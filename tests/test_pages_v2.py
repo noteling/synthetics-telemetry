@@ -63,21 +63,26 @@ class PagesV2Test(ServerCase):
         for name, (state, level, reason, since) in EXPECTED.items():
             row = "yellow" if name == "emp-a2a" else level  # r1 F1: a 3 h agent wait gives an amber row
             self.assertEqual(got[name], (row, level, label[state]), name)
-        self.assertIn("down: worker not running", body)
-        self.assertIn('<span class="muted">for 3m</span>', body)  # emp-down, false since 11:57
-        # only red and yellow rows get a reason line: the green and grey pills say it all
+        self.assertIn("Not running, so it cannot pick up any work.", body)
+        self.assertIn('<span class="muted">for 3 min</span>', body)  # emp-down, false since 11:57
+        # only red and yellow rows get a reason line, in plain words: the green and grey pills say it all
         reasons = re.findall(r'<div class="reason">([^<]+?) <span', body)
-        self.assertEqual(sorted(reasons), sorted(r for st, lvl, r, _ in EXPECTED.values() if lvl in ("red", "yellow")))
+        self.assertEqual(len(reasons), sum(1 for st, lvl, r, _ in EXPECTED.values() if lvl in ("red", "yellow")))
+        for st, lvl, r, _ in EXPECTED.values():
+            self.assertNotIn(r, reasons)
 
     def test_p4_blocker_labels_and_agent_waits(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
-        self.assertIn('<span class="chip agent">waiting on an agent</span> Work wa', body)
-        # r1 F2: a free-text blocker reads "Waiting for", with no chip and no internal jargon
-        self.assertIn('<dt>Waiting for</dt><dd>&lt;b&gt;David&lt;/b&gt; installs · Work wi <span class="muted">since',
-                      body)
+        self.assertIn('<span class="chip agent">on another agent</span> Work wa, waiting for', body)
+        # r1 F2: a free-text blocker has no chip and no internal jargon (plain pass: escaped, still no chip)
+        self.assertIn('<dt>Blocked</dt><dd>Work wi, waiting for &lt;b&gt;David&lt;/b&gt; installs <span class="muted">'
+                      'since', body)
         self.assertNotIn("unclassified", body)
-        self.assertIn('<dt>Agent wait</dt><dd><span class="tag amber">3h</span> on emp-idle</dd>', body)
-        self.assertIn('<dt>Question</dt><dd>to owner, open 4m</dd>', body)
+        # plain pass r0 ruling d: the agent wait on the blocking assignment folds into Blocked as a tag
+        self.assertIn('waiting for answer from emp-idle <span class="muted">since', body)
+        self.assertIn('<span class="tag amber">slow reply</span><p class="todo">', body)
+        self.assertNotIn('<dt>Agent wait</dt>', body)
+        self.assertIn('<dt>Question</dt><dd>asked owner a question 4 min ago', body)
 
     def test_p5_order_of_cards_follows_the_view(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
