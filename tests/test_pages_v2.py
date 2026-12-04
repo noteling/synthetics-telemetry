@@ -78,7 +78,10 @@ class PagesV2Test(ServerCase):
         self.assertIn('<dt>Blocked</dt><dd>Work wi, waiting for &lt;b&gt;David&lt;/b&gt; installs <span class="muted">'
                       'since', body)
         self.assertNotIn("unclassified", body)
-        self.assertIn('<dt>Agent wait</dt><dd>waiting 3 h for a reply from emp-idle <span class="tag amber">', body)
+        # plain pass r0 ruling d: the agent wait on the blocking assignment folds into Blocked as a tag
+        self.assertIn('waiting for answer from emp-idle <span class="muted">since', body)
+        self.assertIn('<span class="tag amber">slow reply</span><p class="todo">', body)
+        self.assertNotIn('<dt>Agent wait</dt>', body)
         self.assertIn('<dt>Question</dt><dd>asked owner a question 4 min ago', body)
 
     def test_p5_order_of_cards_follows_the_view(self):

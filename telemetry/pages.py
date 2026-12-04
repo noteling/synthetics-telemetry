@@ -91,6 +91,7 @@ PILL = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working":
         "unknown": "Health unknown"}
 DOT = {"red": "\U0001f534", "yellow": "\U0001f7e1", "green": "\U0001f7e2", "grey": "⚪"}
 NOTHING = "Nothing needed from you."
+UNKNOWN = "This one runs an older version that doesn't report its health."
 
 
 def esc(value):
@@ -292,14 +293,21 @@ def now_page(view, login, csrf, names=None):
             head.append('<span class="tag">needs a person</span>')
         head.append("</div>")
         lines = []
-        if h["level"] in ("red", "yellow"):  # green and grey: the pill says it all
+        if h["level"] in ("red", "yellow"):  # green: the pill says it all
             what, todo = plain_health(h, as_of)
             lines.append('<div class="reason">%s <span class="muted">%s</span></div><p class="todo">%s</p>' % (
                 esc(what), esc(_for(as_of, h["since"])), esc(todo)))
+        elif h["state"] == "unknown":  # grey: not a warning, but David should know what the pill means
+            lines.append('<div class="reason">%s</div><p class="todo">%s</p>' % (esc(UNKNOWN), esc(NOTHING)))
         facts = []
+        b = c["oldest_blocker"]
+        # one waiting statement per card, the most specific one: Blocked (assignment, what, on whom) wins over
+        # Doing's "Waiting for ..." and over an agent wait on the same assignment
+        waits = c.get("agent_waits", [])
+        folded = [q for q in waits if b and q.get("work_id") == b.get("work_id")]
         if c["state"] == "waiting":
             state = "Waiting"
-            if c["waiting_on"]:
+            if c["waiting_on"] and not b:
                 state += " for %s" % esc(_name(c["waiting_on"], names) if c["waiting_on"] in names else
                                          plain(c["waiting_on"]))
         else:
@@ -310,7 +318,6 @@ def now_page(view, login, csrf, names=None):
         if c["current"]:
             facts.append(("Assignment", "; ".join(esc(plain(w["title"]) or "an untitled assignment")
                                                   for w in c["current"])))
-        b = c["oldest_blocker"]
         if b:
             on = ON.get(b.get("on"))
             text = "%s, waiting for %s" % (esc(plain(b["title"]) or "An untitled assignment"),
@@ -320,6 +327,8 @@ def now_page(view, login, csrf, names=None):
             text += ' <span class="muted">since %s</span>' % _rel(b["since"], as_of)
             if b["overdue"]:
                 text += ' <span class="tag">past its expected time</span>'
+            if folded:
+                text += ' <span class="tag amber">slow reply</span>'
             todo = {"human": "A person has to answer before it can go on.", "agent": NOTHING}.get(
                 b.get("on"), NOTHING + " Unless the waiting reason names you.")
             if b["overdue"]:
@@ -328,7 +337,9 @@ def now_page(view, login, csrf, names=None):
         for q in c["owner_questions"]:
             facts.append(("Question", 'asked %s a question %s<p class="todo">If that\'s you, answer it.</p>' % (
                 esc(_name(q["to"], names)), esc(_age(q["age_s"])))))
-        for q in c.get("agent_waits", []):
+        for q in waits:
+            if q in folded:
+                continue
             facts.append(("Agent wait", 'waiting %s for a reply from %s <span class="tag amber">slow reply</span>'
                           '<p class="todo">%s</p>' % (esc(_dur(q["age_s"])), esc(_name(q["to"], names)), NOTHING)))
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
@@ -364,8 +375,8 @@ def assignments_page(view, login, csrf, names=None):
         notes = []
         if r["flags"]["open_and_burning"]:
             notes.append('<span class="tag">still spending</span><p class="todo">Open for over %s h and still '
-                         'spending (at least $%s in that time). Worth asking whether it is stuck.</p>'
-                         % (esc(s.get("burn_hours")), esc(s.get("burn_usd"))))
+                         'spending (at least %s in that time). Worth asking whether it is stuck.</p>'
+                         % (esc(s.get("burn_hours")), esc(_usd(float(s.get("burn_usd") or 0)))))
         dwe = r["flags"]["done_without_evidence"]
         if dwe == "missing":
             notes.append('<span class="tag">no proof</span><p class="todo">Marked done with no proof attached. '

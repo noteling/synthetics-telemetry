@@ -162,6 +162,52 @@ class PlainPagesTest(ServerCase):
         for raw, want in cases.items():
             self.assertEqual(pages.plain(raw), want, raw)
 
+    def cards(self):
+        body = self.body("/")
+        return {re.search(r'<span class="name">([^<]+)</span>', card).group(1): card
+                for card in re.findall(r'<article class="card \w+">(.*?)</article>', body)}
+
+    def test_u9_one_waiting_statement_per_card(self):
+        cards = self.cards()
+        for name, phrase in (("Vesper", "Codex: run the kit"), ("emp-a2a", "emp-idle")):
+            text = visible(cards[name])
+            self.assertEqual(text.count(phrase), 1, (name, text))
+            self.assertIn("Doing Waiting since", text)
+            self.assertIn("<dt>Blocked</dt>", cards[name])
+        for name, card in cards.items():
+            text = visible(card).lower()
+            self.assertLessEqual(len(re.findall(r"waiting for|waiting \d+ \w+ for|reply from", text)), 1, name)
+
+    def test_u9b_an_agent_wait_on_another_assignment_still_shows(self):
+        view = self.get_json(self.t["read"], "/v1/now.json")
+        card = [c for c in view["employees"] if c["employee"] == "emp-a2a"][0]
+        card["agent_waits"].append({"question_id": "qz", "to": "emp-run", "work_id": "wz",
+                                    "asked_at": DAY + "07:00:00Z", "age_s": 5 * 3600})
+        view["employees"] = [card]
+        text = visible(pages.now_page(view, "ann", "c"))
+        self.assertIn("Agent wait waiting 5 h for a reply from emp-run", text)
+        self.assertNotIn("reply from emp-idle", text)  # the one on the blocking assignment stays folded
+
+    def test_u10_health_unknown_says_what_it_means(self):
+        cards = self.cards()
+        for name in ("emp-v1", "Vesper"):
+            card = cards[name]
+            self.assertIn("Health unknown", card)
+            self.assertIn('<div class="reason">This one runs an older version that doesn&#x27;t report its health.'
+                          '</div><p class="todo">Nothing needed from you.</p>', card)
+        self.assertNotIn("older version", cards["emp-idle"])
+
+    def test_u11_still_spending_note_shows_dollars_with_two_decimals(self):
+        row = {"employee": VESPER, "title": "Long one", "status": "waiting", "status_since": DAY + "09:00:00Z",
+               "age_s": 3600, "cost_usd": 12.5, "unknown_cost_sessions": 0, "evidence": [],
+               "flags": {"open_and_burning": True, "done_without_evidence": None}}
+        view = {"as_of": DAY + "12:00:00Z", "assignments": [row], "employees": [], "window_days": 7, "upkeep": [],
+                "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"}}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"}))
+        self.assertIn("(at least $10.00 in that time)", text)
+        for amount in re.findall(r"\$[\d.]+", text):
+            self.assertRegex(amount, r"^\$\d+\.\d\d$")
+
 
 if __name__ == "__main__":
     unittest.main()
