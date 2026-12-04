@@ -8,6 +8,8 @@ F2  No hedging. The page works out whether the viewer is needed: an open questio
     answer (in Telegram):" with one line each; a title with under 3 words left after cleaning reads "a question";
     everything else reads "Nothing needed from you." (Codex ruling A, 12-04.) The question's own text never
     appears: the contract has no body field, and an event that tries to carry one is refused.
+Slice 3 replaced the page's Blocked and "For you" lines (tests/test_plain_status3.py); the F1/F2 page tests below
+keep their meaning in slice 3's wording.
 F3  Assignments lists open work first; finished work of the last 7 days sits in a collapsed section below; older
     finished work is not listed.
 """
@@ -123,28 +125,28 @@ class PlainStatus2Test(ServerCase):
                 for card in re.findall(r'<article class="card \w+">(.*?)</article>', body)}
 
     # ---- F1 ---------------------------------------------------------------------------------------------------
-    def test_f1_blocked_never_shows_another_work(self):
+    def work(self, card):
+        return visible(re.search(r"<dt>Work</dt><dd>(.*?)</dd>", card, re.S).group(1))
+
+    # Slice 3 (Codex 12-04) replaced the Blocked line and "For you" with the Work line and "Your to-dos"; these
+    # keep slice 2's meaning on its fixture: a card is only about its own assignment, says once what the viewer
+    # must do, and never shows a question's text.
+    def test_f1_a_card_never_shows_another_work(self):
         card = self.cards()["Codex"]
-        text = visible(card)
-        self.assertIn("Assignment Admin portal", text)
-        self.assertNotIn("<dt>Blocked</dt>", card)
-        self.assertNotIn("Operating defaults", text)
-        self.assertNotIn("P4 trials", text)
+        self.assertEqual(self.work(card), "Working on Admin portal — to do")
+        for gone in ("<dt>Blocked</dt>", "Operating defaults", "P4 trials"):
+            self.assertNotIn(gone, card)
 
-    def test_f1_a_dated_wait_is_not_a_block(self):
-        card = self.cards()["Vesper"]
-        self.assertNotIn("<dt>Blocked</dt>", card)
-        text = visible(card)
-        self.assertIn("Assignment Recount after the weekend", text)
-        self.assertIn("Doing Waiting for recount due 12-06 after 14:00Z", text)
+    def test_f1_a_dated_wait_says_when(self):
+        self.assertEqual(self.work(self.cards()["Vesper"]), "Working on Recount after the weekend — next step in 3 days")
 
-    def test_f1_own_assignment_waiting_on_something_is_blocked(self):
+    def test_f1_own_assignment_waiting_on_something_says_on_what(self):
         cards = self.cards()
-        for name, title in (("Rowan", "Ship the relay release"), ("Quill", "Resume Noteling")):
-            card = cards[name]
-            self.assertIn("<dt>Blocked</dt>", card, name)
-            blocked = re.search(r"<dt>Blocked</dt><dd>(.*?)</dd>", card).group(1)
-            self.assertIn(title, blocked, name)
+        self.assertEqual(self.work(cards["Rowan"]), "Working on Ship the relay release — waiting on David")
+        self.assertEqual(self.work(cards["Quill"]),
+                         "Working on Resume Noteling — waiting: David's notice to resume Noteling")
+        for card in cards.values():
+            self.assertNotIn("<dt>Blocked</dt>", card)
 
     def test_f1_json_keeps_oldest_blocker_and_adds_blocked(self):
         view = self.get_json(self.t["read"], "/v1/now.json")
@@ -156,68 +158,65 @@ class PlainStatus2Test(ServerCase):
         self.assertEqual(cards["emp-rowan"]["blocked"]["work_id"], ASKED)
         self.assertEqual(cards["emp-rowan"]["blocked"]["to"], ["david"])
 
-    def test_f1_a_question_named_in_waiting_on_makes_a_dated_wait_a_block(self):
+    def test_f1_a_question_named_in_waiting_on_holds_up_the_work(self):
         cards = {c["employee"]: c for c in self.get_json(self.t["read"], "/v1/now.json")["employees"]}
         self.assertEqual(cards["emp-sam"]["blocked"]["work_id"], NAMED)
-        self.assertEqual(cards["emp-sam"]["blocked"]["to"], ["david"])
+        self.assertEqual([(t["work_id"], t["holds_up"]) for t in cards["emp-sam"]["todos"]], [(None, True)])
         card = self.cards("david")["Sam"]
-        self.assertIn("<dt>Blocked</dt>", card)
-        self.assertIn("Needs your answer (in Telegram): a question, asked 2 h ago.", visible(card))  # no linked work
+        self.assertEqual(self.work(card), "Working on Pick a name — waiting on you")
+        self.assertIn("Answer Sam's question in Telegram (asked 2 h ago) — unlocks: an assignment it did not name"
+                      " — holds up the work above", visible(card))
 
-    def test_f2_a_past_due_wait_gives_the_action_instead_of_nothing(self):
+    def test_f2_a_past_due_wait_is_tagged(self):
         card = self.cards("david")["Lee"]
-        self.assertIn("Ask its manager whether it is stuck.", visible(card))
-        self.assertNotIn("<dt>For you</dt>", card)
-        self.assertNotIn("Nothing needed from you", visible(card))
+        self.assertIn('<span class="tag">past its expected time</span>', card)
+        self.assertEqual(self.work(card), "Working on Late thing — waiting on Codex slow reply past its expected time")
 
     # ---- F2 ---------------------------------------------------------------------------------------------------
-    def test_f2_question_to_the_viewer_needs_an_answer(self):
+    def test_f2_question_to_the_viewer_is_a_todo(self):
         text = visible(self.cards("david")["Rowan"])
-        self.assertIn("Needs your answer (in Telegram): about Ship the relay release, asked 30 min ago.", text)
+        self.assertIn("Your to-dos Answer Rowan's question in Telegram (asked 30 min ago) — unlocks: Ship the relay"
+                      " release — holds up the work above", text)
         self.assertNotIn("A person has to answer", text)
 
     def test_f2_question_to_someone_else_needs_nothing_from_the_viewer(self):
         text = visible(self.cards("ann")["Rowan"])
-        self.assertNotIn("Needs your answer", text)
-        self.assertIn("asked David a question 30 min ago", text)
+        self.assertNotIn("Answer Rowan", text)
+        self.assertIn("waiting on David", text)
         self.assertIn("Nothing needed from you.", text)
 
     def test_f2_quill_waiting_on_a_notice_needs_nothing(self):
         for login in ("david", "ann"):
             card = self.cards(login)["Quill"]
-            self.assertIn('<dt>For you</dt><dd><p class="todo">Nothing needed from you.</p></dd>', card, login)
-            self.assertNotIn("Needs your answer", visible(card), login)
+            self.assertIn('<dt>Your to-dos</dt><dd><p class="todo">Nothing needed from you.</p></dd>', card, login)
+            self.assertNotIn("Answer Quill", visible(card), login)
 
     def test_f2_every_card_says_once_whether_you_are_needed(self):
-        # each card carries exactly one statement for the viewer: "Needs your answer" (one per question to them),
-        # a health warning's own action line, a past-due wait's action line, or "Nothing needed from you."
+        # each card has one to-do per open question to the viewer, or else exactly one "Nothing needed from you."
+        view = {c["name"]: c for c in self.get_json(self.t["read"], "/v1/now.json")["employees"]}
         for login in ("david", "ann"):
             for name, card in self.cards(login).items():
                 text = visible(card)
-                needs = len(re.findall(r"[Nn]eeds? your answer", text))
-                health = len(re.findall(r'<div class="reason">', card))
-                overdue = text.count("Ask its manager whether it is stuck")
-                nothing = text.count("Nothing needed from you")
-                self.assertLessEqual(nothing, 1, (login, name, text))
-                self.assertEqual(bool(needs) + bool(health) + bool(overdue and not health) + (nothing and not health),
-                                 1, (login, name, text))
-        self.assertIn("Needs your answer", visible(self.cards("david")["Rowan"]))
-        self.assertIn('<dt>For you</dt><dd><p class="todo">Nothing needed from you.</p></dd>',
-                      self.cards("ann")["Rowan"])
+                mine = [t for t in view[name]["todos"] if t["to"] == login]
+                self.assertEqual(text.count("question in Telegram"), len(mine), (login, name, text))
+                self.assertEqual(text.count("Nothing needed from you"), 0 if mine else 1, (login, name, text))
+        self.assertIn("Answer Rowan", visible(self.cards("david")["Rowan"]))
 
     def test_f2_several_questions_list_one_line_each(self):
         card = self.cards("david")["Kim"]
-        text = visible(card)
-        self.assertIn("2 questions need your answer (in Telegram):", text)
-        items = re.findall(r"<li>(.*?)</li>", re.search(r"<dt>For you</dt><dd>(.*?)</dd>", card).group(1))
-        self.assertEqual(sorted(items), ["a question, asked 1 h ago", "about Pick the logo colour, asked 3 h ago"])
-        self.assertNotIn("Needs your answer (in Telegram):", text)
-        self.assertNotIn("about Logo", text)
-        self.assertNotIn("Nothing needed from you", text)
+        items = re.findall(r"<li>(.*?)</li>", re.search(r"<dt>Your to-dos</dt><dd>(.*?)</dd>", card).group(1))
+        self.assertEqual([visible(i) for i in items], [
+            "Answer Kim's question in Telegram (asked 3 h ago) — unlocks: Pick the logo colour"
+            " — not holding up current work",
+            "Answer Kim's question in Telegram (asked 1 h ago) — unlocks: an assignment it did not name"
+            " — holds up the work above"])
+        self.assertNotIn("Nothing needed from you", visible(card))
         self.assertIn("Nothing needed from you.", visible(self.cards("ann")["Kim"]))
 
-    def test_f2_a_title_under_three_words_reads_a_question(self):
-        self.assertIn("a question, asked 1 h ago", visible(self.cards("david")["Kim"]))
+    def test_f2_a_title_under_three_words_is_not_quoted(self):
+        text = visible(self.cards("david")["Kim"])
+        self.assertIn("unlocks: an assignment it did not name", text)
+        self.assertNotIn("unlocks: Logo", text)
 
     def test_f2_question_body_never_appears(self):
         store = self.open_store(self.t["tenant"])

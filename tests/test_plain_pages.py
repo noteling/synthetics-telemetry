@@ -110,8 +110,7 @@ class PlainPagesTest(ServerCase):
     def test_u4_people_and_agents_by_name(self):
         status = visible(self.body("/"))
         self.assertIn("Vesper", status)
-        self.assertIn("asked David a question 30 min ago", status)
-        self.assertIn("waiting for Codex: run the kit", status)
+        self.assertIn("Working on Work — waiting on David", status)  # plain3: the question's person, by name
         assignments = visible(self.body("/assignments"))
         self.assertIn("Vesper", assignments)
 
@@ -122,13 +121,13 @@ class PlainPagesTest(ServerCase):
         for level, card in cards:
             pill = re.search(r'<span class="pill (\w+)">', card).group(1)
             if pill in ("red", "yellow"):
-                self.assertRegex(card, r'<div class="reason">[^<]+', card)
+                self.assertRegex(card, r'<p class="reason">[^<]+', card)
                 self.assertRegex(card, r'<p class="todo">[^<]+\.</p>', card)
         text = visible(body)
         self.assertIn("Its last 3 sessions failed: the AI service had an outage.", text)
         self.assertIn("Nothing needed from you", text)
         self.assertNotIn("If that's you", text)  # slice 2 F2: the page works out whether it is you (ann is not)
-        self.assertIn("It needs an answer from David.", text)
+        self.assertIn("waiting on David", text)
 
     def test_u6_times_are_relative(self):
         text = visible(self.body("/"))
@@ -169,45 +168,49 @@ class PlainPagesTest(ServerCase):
                 for card in re.findall(r'<article class="card \w+">(.*?)</article>', body)}
 
     def test_u9_one_waiting_statement_per_card(self):
+        # plain3: the Work line is the card's one waiting statement
         cards = self.cards()
-        for name, phrase in (("Vesper", "Codex: run the kit"), ("emp-a2a", "emp-idle")):
+        for name, phrase in (("Vesper", "waiting on David"), ("emp-a2a", "waiting on emp-idle")):
             text = visible(cards[name])
             self.assertEqual(text.count(phrase), 1, (name, text))
-            self.assertIn("Doing Waiting since", text)
-            self.assertIn("<dt>Blocked</dt>", cards[name])
+            self.assertIn("Work Working on Work", text)
+            self.assertNotIn("<dt>Blocked</dt>", cards[name])
         for name, card in cards.items():
             text = visible(card).lower()
-            self.assertLessEqual(len(re.findall(r"waiting for|waiting \d+ \w+ for|reply from", text)), 1, name)
+            self.assertLessEqual(len(re.findall(r"waiting on|waiting:|waiting for|reply from", text)), 1, name)
 
-    def test_u9b_an_agent_wait_on_another_assignment_still_shows(self):
+    def test_u9b_an_agent_wait_on_another_assignment_stays_off_the_card(self):
+        # plain3 (Codex 12-04): a card is about its shown assignment only; another work's agent wait is not on it
         view = self.get_json(self.t["read"], "/v1/now.json")
         card = [c for c in view["employees"] if c["employee"] == "emp-a2a"][0]
         card["agent_waits"].append({"question_id": "qz", "to": "emp-run", "work_id": "wz",
                                     "asked_at": DAY + "07:00:00Z", "age_s": 5 * 3600})
         view["employees"] = [card]
         text = visible(pages.now_page(view, "ann", "c"))
-        self.assertIn("Agent wait waiting 5 h for a reply from emp-run", text)
-        self.assertNotIn("reply from emp-idle", text)  # the one on the blocking assignment stays folded
+        self.assertNotIn("emp-run", text)
+        self.assertIn("waiting on emp-idle slow reply", text)  # the one on the shown assignment stays, as a tag
 
     def test_u12_a_health_line_is_the_only_statement_for_the_viewer(self):
-        # plain slice 2: red, yellow and grey cards already say what to do (or that nothing is needed) in their
-        # health line, so they get no "For you" line; no card says "Nothing needed from you" twice
+        # red and yellow cards already say what to do (or that nothing is needed) in their health line, so they get
+        # no "Your to-dos" line; no card says "Nothing needed from you" twice
         cards = self.cards()
         checked = 0
         for name, card in cards.items():
             self.assertLessEqual(visible(card).count("Nothing needed from you"), 1, name)
-            if '<div class="reason">' in card:
+            if re.search(r'<span class="pill (red|yellow)">', card):
                 checked += 1
-                self.assertNotIn("<dt>For you</dt>", card, name)
-        self.assertGreaterEqual(checked, 8)
+                self.assertIn('<p class="reason">', card, name)
+                self.assertNotIn("<dt>Your to-dos</dt>", card, name)
+        self.assertGreaterEqual(checked, 7)
 
     def test_u10_health_unknown_says_what_it_means(self):
         cards = self.cards()
         for name in ("emp-v1", "Vesper"):
             card = cards[name]
             self.assertIn("Health unknown", card)
-            self.assertIn('<div class="reason">This one runs an older version that doesn&#x27;t report its health.'
-                          '</div><p class="todo">Nothing needed from you.</p>', card)
+            self.assertIn('<p class="reason">This one runs an older version that doesn&#x27;t report its health.'
+                          '</p>', card)
+            self.assertIn('<dt>Your to-dos</dt><dd><p class="todo">Nothing needed from you.</p></dd>', card)
         self.assertNotIn("older version", cards["emp-idle"])
 
     def test_u11_still_spending_note_shows_dollars_with_two_decimals(self):

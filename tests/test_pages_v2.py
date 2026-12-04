@@ -54,36 +54,35 @@ class PagesV2Test(ServerCase):
 
     def test_p3_now_shows_a_pill_per_health_state(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
-        cards = re.findall(r'<article class="card (\w+)">.*?<span class="name">([^<]+)</span>'
+        cards = re.findall(r'<article class="card (\w+)">.*?<span class="name">([^<]+)</span></div>'
+                           r'<div class="system"><span class="label">System</span> '
                            r'<span class="pill (\w+)">[^ ]+ ([^<]+)</span>', body)
         got = {name: (card, pill, label) for card, name, pill, label in cards}
         self.assertEqual(set(got), set(EXPECTED))
-        label = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working": "Working", "idle": "Idle",
-                 "unknown": "Health unknown"}
+        # plain3 S1: the System pill says Running for a healthy worker (working or idle) and Paused for a yellow idle
+        label = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working": "Running",
+                 "idle": "Running", "unknown": "Health unknown"}
         for name, (state, level, reason, since) in EXPECTED.items():
             row = "yellow" if name == "emp-a2a" else level  # r1 F1: a 3 h agent wait gives an amber row
-            self.assertEqual(got[name], (row, level, label[state]), name)
+            word = "Paused" if (state, level) == ("idle", "yellow") else label[state]
+            self.assertEqual(got[name], (row, level, word), name)
         self.assertIn("Not running, so it cannot pick up any work.", body)
         self.assertIn('<span class="muted">for 3 min</span>', body)  # emp-down, false since 11:57
         # only red and yellow rows get a reason line, in plain words: the green and grey pills say it all
-        reasons = re.findall(r'<div class="reason">([^<]+?) <span', body)
+        reasons = re.findall(r'<p class="reason">([^<]+?) <span', body)
         self.assertEqual(len(reasons), sum(1 for st, lvl, r, _ in EXPECTED.values() if lvl in ("red", "yellow")))
         for st, lvl, r, _ in EXPECTED.values():
             self.assertNotIn(r, reasons)
 
     def test_p4_blocker_labels_and_agent_waits(self):
+        # plain3: the wait is part of the Work line; who it waits on is named, a slow agent reply is a tag on it
         body = self.get("/", self.cookie).body.decode("utf-8")
-        self.assertIn('<span class="chip agent">on another agent</span> Work wa, waiting for', body)
-        # r1 F2: a free-text blocker has no chip and no internal jargon (plain pass: escaped, still no chip)
-        self.assertIn('<dt>Blocked</dt><dd>Work wi, waiting for &lt;b&gt;David&lt;/b&gt; installs <span class="muted">'
-                      'since', body)
-        self.assertNotIn("unclassified", body)
-        # plain pass r0 ruling d: the agent wait on the blocking assignment folds into Blocked as a tag
-        self.assertIn('waiting for answer from emp-idle <span class="muted">since', body)
-        # plain slice 2: the card's one "For you" line follows instead of a todo under Blocked
-        self.assertIn('<span class="tag amber">slow reply</span></dd><dt>For you</dt>', body)
-        self.assertNotIn('<dt>Agent wait</dt>', body)
-        self.assertIn('<dt>Question</dt><dd>asked owner a question 4 min ago', body)
+        self.assertIn('<dt>Work</dt><dd>Working on Work wa — waiting on emp-idle <span class="tag amber">slow reply'
+                      '</span></dd>', body)
+        # a free-text reason is escaped and carries no chip or jargon
+        self.assertIn('<dt>Work</dt><dd>Working on Work wi — waiting: &lt;b&gt;David&lt;/b&gt; installs</dd>', body)
+        for gone in ("unclassified", "<dt>Agent wait</dt>", "<dt>Blocked</dt>", "<dt>Question</dt>", 'class="chip'):
+            self.assertNotIn(gone, body)
 
     def test_p5_order_of_cards_follows_the_view(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
