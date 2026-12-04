@@ -153,6 +153,8 @@ class PlainPagesTest(ServerCase):
             "#172 slice 2: .vtt/.srt import": "#172 slice 2: .vtt/.srt import",
             "next sweep 12-04 12:30Z": "next sweep 12-04 12:30Z",
             "seq 8258-8339 done": "done",
+            "run the kit on 4ba09cd9": "run the kit",
+            "waiting on Codex": "waiting on Codex",
             "review at 2026-12-05T01:00:00.000000Z": "review at 5 Dec 01:00 UTC",
             "": "",
             None: "",
