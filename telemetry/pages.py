@@ -152,7 +152,7 @@ def _pill(health):
         esc(health["level"]), DOT.get(health["level"], ""), esc(PILL.get(health["state"], health["state"])))
 
 
-ON = {"human": "waiting on a human", "agent": "waiting on an agent", "unclassified": "blocker (unclassified)"}
+ON = {"human": "waiting on a human", "agent": "waiting on an agent"}
 
 
 def now_page(view, login, csrf):
@@ -178,8 +178,13 @@ def now_page(view, login, csrf):
         if c["current"]:
             facts.append(("Work", "; ".join(esc(w["title"] or w["work_id"]) for w in c["current"])))
         b = c["oldest_blocker"]
-        if b:
-            on = b.get("on") or "unclassified"
+        if b and (b.get("on") or "unclassified") not in ON:
+            # a free-text waiting_for with no question behind it: plain words, no chip (JSON keeps on=unclassified)
+            facts.append(("Waiting for", '%s · %s <span class="muted">since %s · %s</span>%s' % (
+                esc(b["waiting_for"] or "?"), esc(b["title"]), _when(b["since"]), esc(_for(as_of, b["since"])),
+                ' <span class="tag">overdue</span>' if b["overdue"] else "")))
+        elif b:
+            on = b["on"]
             facts.append(("Blocker", '<span class="chip %s">%s</span> %s, waiting for %s <span class="muted">since '
                           '%s · %s</span>%s' % (
                               esc(on), esc(ON.get(on, on)), esc(b["title"]), esc(b["waiting_for"] or "?"),
@@ -193,7 +198,7 @@ def now_page(view, login, csrf):
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
         foot = '<div class="foot muted">last report %s</div>' % _when(c["last_received_at"])
         cards.append('<article class="card %s">%s%s<dl class="facts">%s</dl>%s</article>' % (
-            esc(h["level"]), "".join(head), "".join(lines), body, foot))
+            esc(c.get("row_level", h["level"])), "".join(head), "".join(lines), body, foot))
     body = ('<p class="muted sub">as of %s · refreshes every minute</p>' % _when(as_of)
             + ('<div class="cards">%s</div>' % "".join(cards) if cards else
                '<p class="empty muted">No employees yet.</p>'))

@@ -99,7 +99,10 @@ read, so a changed threshold re-colours history without a resend. First match wi
 An open session is a `run.started` with no `run.ended` that started after the employee's last ended run. Each verdict
 has a `since` (when that state began) and a `reason` built only from enums, counts and timestamps. Now also lists a
 question to another employee as an agent wait once it is open longer than `a2a_after_min` (120) min, and labels the
-oldest blocker `human`, `agent` or `unclassified` (a free-text `waiting_for` with no question behind it).
+oldest blocker `human`, `agent` or `unclassified` (a free-text `waiting_for` with no question behind it; the page shows
+it as "Waiting for", with no chip). An agent wait leaves the health badge alone but sets the row's `row_level` to
+`yellow` when the health is green or grey: the card turns amber and sorts above healthy rows, below red rows and rows
+that need a human.
 
 Rollout: a v1 server rejects v2 lines with `retry:false`, and a client that moves its cursor past rejected lines would
 lose them. Upgrade the server first, then switch clients to v2.

@@ -251,13 +251,17 @@ def now_view(store, now):
                if q["to_kind"] == "employee" and q["asked_at"] < a2a_cutoff]
         for q in a2a:
             del q["to_kind"]
+        health = classify_health(health_rows.get(eid, []), ended,
+                                 current_runs[0][1] if current_runs else None, now, limits)
+        # The badge stays the agent's own health; the row turns amber once an agent wait passes a2a_after_min.
+        row_level = health["level"]
+        if a2a and row_level not in ("red", "yellow"):
+            row_level = "yellow"
         cards.append({
             "employee": eid, "name": emp["name"], "state": state, "since": since, "waiting_on": waiting_on,
             "current": current, "oldest_blocker": blocker, "owner_questions": owner_q,
             "needs_human": needs_human, "last_received_at": emp["last_received_at"],
-            "health": classify_health(health_rows.get(eid, []), ended,
-                                      current_runs[0][1] if current_runs else None, now, limits),
-            "agent_waits": a2a})
+            "health": health, "row_level": row_level, "agent_waits": a2a})
 
     rank = {"waiting": 3, "ready": 4, "working": 5, "idle": 6, "unknown": 2}
 
@@ -269,10 +273,12 @@ def now_view(store, now):
         return (rank[card["state"]], card["since"] or "", card["employee"])
 
     def sort_key(card):
-        # Now v2: human questions first, then red, then yellow health; within a tier the v1 order. A v1-only
-        # employee (grey) keeps exactly its v1 place.
+        # Now v2: human questions first, then red, then yellow health; within a tier the v1 order. Among the rest,
+        # rows that need a human come first, then rows turned amber by an agent wait, then healthy rows. A v1-only
+        # employee (grey) with no agent wait keeps exactly its v1 place.
         tier = 0 if card["owner_questions"] else LEVEL_TIER.get(card["health"]["level"], 3)
-        return (tier, v1_key(card))
+        sub = 0 if tier < 3 or card["needs_human"] else (1 if card["row_level"] == "yellow" else 2)
+        return (tier, sub, v1_key(card))
 
     cards.sort(key=sort_key)
     return {"as_of": now_s, "employees": cards}
