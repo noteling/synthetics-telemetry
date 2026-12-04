@@ -46,10 +46,19 @@ STATUS = {200: "200 OK", 303: "303 See Other", 400: "400 Bad Request", 401: "401
           413: "413 Payload Too Large", 415: "415 Unsupported Media Type", 429: "429 Too Many Requests",
           500: "500 Internal Server Error"}
 
-HTML_HEADERS = [("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+# style-src 'self': the one stylesheet is served by this app (/static/app.css); no inline style is allowed.
+HTML_HEADERS = [("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; "
                                             "frame-ancestors 'none'; base-uri 'none'"),
                 ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
                 ("Referrer-Policy", "no-referrer")]
+
+
+class Asset(Html):
+    """A static text asset (the stylesheet): same security headers as HTML, its own content type."""
+
+    def __init__(self, text, content_type):
+        Html.__init__(self, text)
+        self.content_type = content_type
 
 
 def redirect(location, headers=None):
@@ -157,6 +166,10 @@ def _password_change(app, scope, environ):
 
 
 # ---- public: the login form -----------------------------------------------------------------
+def _stylesheet(app, environ):
+    return Asset(pages.STYLESHEET, "text/css; charset=utf-8")
+
+
 def _login_form(app, environ):
     token = secrets.token_urlsafe(32)
     return Html(pages.login_page(token), headers=[("Set-Cookie", app.cookie(auth.LOGIN_COOKIE, token, max_age=3600))])
@@ -190,6 +203,7 @@ ROUTES = [
     Route("POST", "/password", _password_change, "viewer", False),
     Route("POST", "/logout", _logout, "viewer", False),
     Route("GET", "/login", _login_form, "public", False),
+    Route("GET", "/static/app.css", _stylesheet, "public", False),
     Route("POST", "/login", _login, "public", False),
 ]
 
@@ -260,7 +274,8 @@ class App(object):
         status, body, headers = self.handle(environ)
         if isinstance(body, Html):
             data = body.text.encode("utf-8")
-            headers = [("Content-Type", "text/html; charset=utf-8")] + HTML_HEADERS + headers
+            kind = getattr(body, "content_type", "text/html; charset=utf-8")
+            headers = [("Content-Type", kind)] + HTML_HEADERS + headers
         else:
             data = json.dumps(body).encode("utf-8")
             headers = [("Content-Type", "application/json")] + headers

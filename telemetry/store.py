@@ -75,10 +75,25 @@ CREATE TABLE IF NOT EXISTS questions (
   asked_at TEXT, opened_key TEXT, closed_at TEXT, outcome TEXT, closed_key TEXT);
 """
 
+# Now v2 (contract v2). Separate tables, so a tenant file made before v2 only gains tables (ensure_v2), never an
+# ALTER. health: one row per employee.health event (the history the read-time classification needs).
+# run_failure: the failure class of the winning run.ended (same LWW key as runs).
+TENANT_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS health (
+  event_id TEXT PRIMARY KEY, employee TEXT NOT NULL, observed_at TEXT NOT NULL, received_at TEXT NOT NULL,
+  alive INTEGER, paused_reason TEXT, paused_kind TEXT, paused_until TEXT, inbox_pending INTEGER NOT NULL,
+  inbox_oldest_at TEXT, sort_key TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS health_emp ON health(employee, sort_key);
+CREATE TABLE IF NOT EXISTS run_failure (run_id TEXT PRIMARY KEY, failure TEXT, lww_key TEXT NOT NULL);
+"""
+
 PROJECTION_TABLES = ("employees", "works", "work_status_history", "evidence", "run_starts", "runs",
-                     "run_works", "questions")
+                     "run_works", "questions", "health", "run_failure")
 
 DEFAULT_SETTINGS = {"burn_hours": "24", "burn_usd": "10.0", "cost_label": "API-equivalent USD"}
+# Now v2 thresholds (minutes, except ai_fail_runs), per tenant in the same settings table (docs/operating.md).
+HEALTH_DEFAULTS = {"health_stale_min": 10, "ai_fail_runs": 3, "stuck_inbox_min": 15, "stuck_run_min": 45,
+                   "a2a_after_min": 120}
 
 
 def _now():
@@ -307,6 +322,13 @@ class TenantStore(object):
             self.conn.executescript(TENANT_SCHEMA)
             for key, value in DEFAULT_SETTINGS.items():
                 self.conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value))
+        self.ensure_v2()
+
+    def ensure_v2(self):
+        """A tenant file made before Now v2 gains the v2 tables (and nothing else) the first time it is opened."""
+        have = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"health", "run_failure"} <= have:
+            self.conn.executescript(TENANT_SCHEMA_V2)
 
     def close(self):
         self.conn.close()
@@ -419,6 +441,10 @@ class TenantStore(object):
                 (data["run_id"], employee, data["started_at"], data["ended_at"], data["outcome"],
                  data.get("cost_usd"), data["attribution"], key))
             if cur.rowcount:
+                conn.execute(
+                    "INSERT INTO run_failure (run_id, failure, lww_key) VALUES (?, ?, ?) ON CONFLICT(run_id) DO "
+                    "UPDATE SET failure = excluded.failure, lww_key = excluded.lww_key",
+                    (data["run_id"], data.get("failure"), key))
                 conn.execute("DELETE FROM run_works WHERE run_id = ?", (data["run_id"],))
                 work_ids = sorted(set(data["work_ids"]))
                 for work_id in work_ids:
@@ -440,6 +466,15 @@ class TenantStore(object):
                 "closed_key = excluded.closed_key "
                 "WHERE questions.closed_key IS NULL OR excluded.closed_key > questions.closed_key",
                 (data["question_id"], employee, data["closed_at"], data["outcome"], key))
+        elif kind == "employee.health":
+            paused = data.get("paused") or {}
+            alive = data.get("alive")
+            conn.execute(
+                "INSERT INTO health (event_id, employee, observed_at, received_at, alive, paused_reason, paused_kind, "
+                "paused_until, inbox_pending, inbox_oldest_at, sort_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (env["id"], employee, data["observed_at"], received, None if alive is None else int(alive),
+                 paused.get("reason"), paused.get("kind"), paused.get("until"), data["inbox_pending"],
+                 data.get("inbox_oldest_at"), "|".join((data["observed_at"], key))))
         else:
             raise AssertionError(kind)
 
@@ -473,3 +508,14 @@ class TenantStore(object):
         out.update(dict(self.conn.execute("SELECT key, value FROM settings").fetchall()))
         return {"burn_hours": int(out["burn_hours"]), "burn_usd": float(out["burn_usd"]),
                 "cost_label": out["cost_label"]}
+
+    def health_settings(self):
+        """Now v2 thresholds: HEALTH_DEFAULTS overridden by integer values in the settings table."""
+        out = dict(HEALTH_DEFAULTS)
+        for key, value in self.conn.execute("SELECT key, value FROM settings").fetchall():
+            if key in out:
+                try:
+                    out[key] = max(1, int(value))
+                except ValueError:
+                    pass  # a value that is not an integer keeps the default
+        return out
