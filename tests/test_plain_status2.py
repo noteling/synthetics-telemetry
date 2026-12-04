@@ -26,6 +26,7 @@ RECENT = "work-dddd1111eeee2222ffff3333aaaa4444"
 GONE = "work-eeee1111ffff2222aaaa3333bbbb4444"
 LATEST = "work-ffff1111aaaa2222bbbb3333cccc4444"
 NAMED = "work-1234abcd1234abcd1234abcd1234abcd"
+LATE = "work-abcd1234abcd1234abcd1234abcd1234"
 
 
 def job(employee, n, work_id, title, status, at, priority=50, waiting_for=None, waiting_on=None, wake_at=None):
@@ -69,6 +70,12 @@ def fixture():
           job("emp-rowan", 5, RECENT, "Recently finished thing", "done", DAY + "07:00:00Z"),
           job("emp-rowan", 6, GONE, "Long cancelled thing", "cancelled", "2026-11-23T10:00:00Z"),
           job("emp-rowan", 7, LATEST, "Latest finished thing", "done", DAY + "11:00:00Z")]
+    # Lee: its assignment waits on a question to Codex and is past its wake_at (overdue)
+    e += [person("emp-lee", "Lee"),
+          job("emp-lee", 1, LATE, "Late thing", "waiting", DAY + "08:00:00Z", waiting_for="Codex replies",
+              waiting_on=["ql"], wake_at=DAY + "10:00:00Z"),
+          asked("emp-lee", 2, "ql", "emp-codex", "employee", "08:00:00", LATE),
+          health("emp-lee", 3, "11:59:00")]
     # Sam: a dated work that also names an open question to David in waiting_on (the question has no work_id)
     e += [person("emp-sam", "Sam"),
           job("emp-sam", 1, NAMED, "Pick a name", "waiting", DAY + "10:00:00Z", waiting_for="David picks",
@@ -141,6 +148,12 @@ class PlainStatus2Test(ServerCase):
         card = self.cards("david")["Sam"]
         self.assertIn("<dt>Blocked</dt>", card)
         self.assertIn("Needs your answer: a question, open 2 h.", visible(card))  # no linked work: no title
+
+    def test_f2_a_past_due_wait_gives_the_action_instead_of_nothing(self):
+        card = self.cards("david")["Lee"]
+        self.assertIn("Ask its manager whether it is stuck.", visible(card))
+        self.assertNotIn("<dt>For you</dt>", card)
+        self.assertNotIn("Nothing needed from you", visible(card))
 
     # ---- F2 ---------------------------------------------------------------------------------------------------
     def test_f2_question_to_the_viewer_needs_an_answer(self):
