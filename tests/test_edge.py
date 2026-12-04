@@ -4,6 +4,13 @@ import unittest
 
 from tests.helpers import ServerCase, fixture_expected
 
+# plain3 (work line + to-dos): emp-a's open session r5 names w2 (working; w2 waits on q1 to emp-b and q2 to the owner,
+# so the owner's to-do holds it up); emp-b's w10 is a dated wait; emp-c's w20 waits on a reason only; emp-d has none.
+PLAIN3_EDGE = {"emp-a": (("w2", "working", ["emp-b", "owner"]), [("w2", True)]),
+               "emp-b": (("w10", "scheduled", []), []),
+               "emp-c": (("w20", "waiting", []), []),
+               "emp-d": ((None, "idle", []), [])}
+
 
 class EdgeFixtureTest(ServerCase):
     def setUp(self):
@@ -44,6 +51,11 @@ class EdgeFixtureTest(ServerCase):
                  "emp-b": (None, []),  # w10 waits only until its wake_at, with no question: a dated wait
                  "emp-c": (("w20", "unclassified", [], False), []),
                  "emp-d": (None, [])}[card["employee"]], card["employee"])
+            # plain slice 3 adds `work` (the shown assignment and its state) and `todos` (one per owner question)
+            work, todos = card.pop("work"), card.pop("todos")
+            self.assertEqual(
+                ((work["work_id"], work["state"], work["on"]), [(t["work_id"], t["holds_up"]) for t in todos]),
+                PLAIN3_EDGE[card["employee"]], card["employee"])
         self.assertEqual(now, self.expected["now"])
         # emp-a's w2 waits on q1 to emp-b (an employee), open 27 h: an agent wait past a2a_after_min. w2 also has
         # q2 to the owner, and a human question outranks an agent one for the blocker label.
