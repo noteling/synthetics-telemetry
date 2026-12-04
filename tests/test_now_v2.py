@@ -243,6 +243,22 @@ class NowV2Test(ServerCase):
             self.store.rebuild(order=lambda ids, seed=seed: random.Random(seed).sample(ids, len(ids)))
             self.assertEqual(self.now(), before, "seed %d" % seed)
 
+    def test_t6_orphan_session_start_is_not_the_current_session(self):
+        # a run.started whose end never came, followed by a later ended run (worker crashed, restarted): not stuck
+        self.load([started("emp-idle", 8, "orphan", "10:00:00")])
+        self.assertEqual(self.states()["emp-idle"], EXPECTED["emp-idle"])
+        # an open start after the last end is the session
+        self.load([started("emp-idle", 9, "live", "11:58:00")])
+        self.assertEqual(self.states()["emp-idle"], ("working", "green", "working", DAY + "11:58:00.000000Z"))
+
+    def test_t6_a_paused_employee_is_not_stuck_on_its_inbox(self):
+        # the daily limit holds inputs back on purpose: still idle (yellow), not stuck
+        daily = {"reason": "daily_limit", "kind": None, "until": "2026-12-04T00:00:00Z"}
+        self.load([health("emp-daily", 3, "11:59:30", paused=daily, pending=4, oldest=DAY + "10:00:00Z")])
+        self.assertEqual(self.states()["emp-daily"][:2], ("idle", "yellow"))
+        self.load([health("emp-daily", 4, "11:59:45", pending=4, oldest=DAY + "10:00:00Z")])  # pause lifted
+        self.assertEqual(self.states()["emp-daily"][0], "stuck")
+
     def test_t7_agent_wait_after_threshold_human_always(self):
         cards = {c["employee"]: c for c in self.now()["employees"]}
         self.assertEqual([q["question_id"] for q in cards["emp-a2a"]["agent_waits"]], ["qa"])

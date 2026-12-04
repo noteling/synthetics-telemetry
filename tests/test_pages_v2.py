@@ -64,7 +64,9 @@ class PagesV2Test(ServerCase):
             self.assertEqual(got[name], (level, level, label[state]), name)
         self.assertIn("down: worker not running", body)
         self.assertIn('<span class="muted">for 3m</span>', body)  # emp-down, false since 11:57
-        self.assertNotIn("client v1)</div>", body)  # the grey pill says it; no reason line repeats it
+        # only red and yellow rows get a reason line: the green and grey pills say it all
+        reasons = re.findall(r'<div class="reason">([^<]+?) <span', body)
+        self.assertEqual(sorted(reasons), sorted(r for st, lvl, r, _ in EXPECTED.values() if lvl in ("red", "yellow")))
 
     def test_p4_blocker_labels_and_agent_waits(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
