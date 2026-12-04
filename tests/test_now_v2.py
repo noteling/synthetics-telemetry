@@ -271,6 +271,40 @@ class NowV2Test(ServerCase):
         self.assertEqual(cards["emp-a2a"]["oldest_blocker"]["on"], "agent")  # the label does not wait
         self.assertEqual([q["question_id"] for q in cards["emp-work"]["owner_questions"]], ["qw"])
 
+    def test_t7_agent_wait_turns_the_row_amber_and_lifts_it(self):
+        # r1 (Codex F1): past a2a_after_min the row turns amber (row_level yellow) while the health badge stays the
+        # agent's own; it sorts above healthy rows, below red rows and rows that need a human.
+        def view():
+            cards = self.now()["employees"]
+            return cards, {c["employee"]: c for c in cards}
+        cards, by = view()
+        self.assertEqual((by["emp-a2a"]["health"]["level"], by["emp-a2a"]["row_level"]), ("green", "yellow"))
+        for c in cards:
+            if c["employee"] != "emp-a2a":
+                self.assertEqual(c["row_level"], c["health"]["level"], c["employee"])
+        order = [c["employee"] for c in cards]
+        i = order.index("emp-a2a")
+        for c in cards[:i]:
+            self.assertTrue(c["health"]["level"] in ("red", "yellow") or c["needs_human"] or c["owner_questions"],
+                            (c["employee"], order))
+        for c in cards[i + 1:]:
+            self.assertFalse(c["health"]["level"] == "red" or c["needs_human"] or c["owner_questions"],
+                             (c["employee"], order))
+        healthy_below = [c["employee"] for c in cards[i + 1:] if c["health"]["level"] == "green"]
+        self.assertTrue(healthy_below, order)
+        # under the threshold the row is plain green again, sorted among the healthy rows
+        self.setting("a2a_after_min", 240)
+        cards, by = view()
+        self.assertEqual(by["emp-a2a"]["row_level"], "green")
+        self.assertEqual(by["emp-a2a"]["agent_waits"], [])
+
+    def test_t7_red_or_yellow_health_keeps_its_own_row_level_with_an_agent_wait(self):
+        self.load([health("emp-a2a", 4, "11:59:30", alive=False), health("emp-a2a", 5, "11:59:45", alive=False)])
+        by = {c["employee"]: c for c in self.now()["employees"]}
+        self.assertEqual(by["emp-a2a"]["health"]["level"], "red")
+        self.assertEqual(by["emp-a2a"]["row_level"], "red")
+        self.assertTrue(by["emp-a2a"]["agent_waits"])
+
     def test_t7_free_text_blocker_is_unclassified(self):
         self.load([work("emp-idle", 7, "wi", "waiting", "11:00:00", waiting_for="David installs the kit")])
         cards = {c["employee"]: c for c in self.now()["employees"]}

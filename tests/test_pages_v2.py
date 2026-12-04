@@ -61,7 +61,8 @@ class PagesV2Test(ServerCase):
         label = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working": "Working", "idle": "Idle",
                  "unknown": "Health unknown"}
         for name, (state, level, reason, since) in EXPECTED.items():
-            self.assertEqual(got[name], (level, level, label[state]), name)
+            row = "yellow" if name == "emp-a2a" else level  # r1 F1: a 3 h agent wait gives an amber row
+            self.assertEqual(got[name], (row, level, label[state]), name)
         self.assertIn("down: worker not running", body)
         self.assertIn('<span class="muted">for 3m</span>', body)  # emp-down, false since 11:57
         # only red and yellow rows get a reason line: the green and grey pills say it all
@@ -71,8 +72,10 @@ class PagesV2Test(ServerCase):
     def test_p4_blocker_labels_and_agent_waits(self):
         body = self.get("/", self.cookie).body.decode("utf-8")
         self.assertIn('<span class="chip agent">waiting on an agent</span> Work wa', body)
-        self.assertIn('<span class="chip unclassified">blocker (unclassified)</span> Work wi, waiting for '
-                      '&lt;b&gt;David&lt;/b&gt; installs', body)
+        # r1 F2: a free-text blocker reads "Waiting for", with no chip and no internal jargon
+        self.assertIn('<dt>Waiting for</dt><dd>&lt;b&gt;David&lt;/b&gt; installs · Work wi <span class="muted">since',
+                      body)
+        self.assertNotIn("unclassified", body)
         self.assertIn('<dt>Agent wait</dt><dd><span class="tag amber">3h</span> on emp-idle</dd>', body)
         self.assertIn('<dt>Question</dt><dd>to owner, open 4m</dd>', body)
 
