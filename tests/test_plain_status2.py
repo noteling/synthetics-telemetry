@@ -24,6 +24,8 @@ ASKED = "work-bbbb1111cccc2222dddd3333eeee4444"
 OLD = "work-cccc1111dddd2222eeee3333ffff4444"
 RECENT = "work-dddd1111eeee2222ffff3333aaaa4444"
 GONE = "work-eeee1111ffff2222aaaa3333bbbb4444"
+LATEST = "work-ffff1111aaaa2222bbbb3333cccc4444"
+NAMED = "work-1234abcd1234abcd1234abcd1234abcd"
 
 
 def job(employee, n, work_id, title, status, at, priority=50, waiting_for=None, waiting_on=None, wake_at=None):
@@ -62,10 +64,17 @@ def fixture():
               waiting_for="David: ship the relay?", waiting_on=["qr"]),
           asked("emp-rowan", 2, "qr", "david", "human", "11:30:00", ASKED),
           health("emp-rowan", 3, "11:59:00")]
-    # Assignments page (F3): finished 10 days ago, finished yesterday, cancelled 10 days ago
+    # Assignments page (F3): finished 10 days ago, finished this morning and an hour ago, cancelled 10 days ago
     e += [job("emp-rowan", 4, OLD, "Old finished thing", "done", "2026-11-23T10:00:00Z"),
           job("emp-rowan", 5, RECENT, "Recently finished thing", "done", DAY + "07:00:00Z"),
-          job("emp-rowan", 6, GONE, "Long cancelled thing", "cancelled", "2026-11-23T10:00:00Z")]
+          job("emp-rowan", 6, GONE, "Long cancelled thing", "cancelled", "2026-11-23T10:00:00Z"),
+          job("emp-rowan", 7, LATEST, "Latest finished thing", "done", DAY + "11:00:00Z")]
+    # Sam: a dated work that also names an open question to David in waiting_on (the question has no work_id)
+    e += [person("emp-sam", "Sam"),
+          job("emp-sam", 1, NAMED, "Pick a name", "waiting", DAY + "10:00:00Z", waiting_for="David picks",
+              waiting_on=["qs"], wake_at="2026-12-05T10:00:00Z"),
+          asked("emp-sam", 2, "qs", "david", "human", "10:00:00"),
+          health("emp-sam", 3, "11:59:00")]
     return e
 
 
@@ -125,6 +134,14 @@ class PlainStatus2Test(ServerCase):
         self.assertEqual(cards["emp-rowan"]["blocked"]["work_id"], ASKED)
         self.assertEqual(cards["emp-rowan"]["blocked"]["to"], ["david"])
 
+    def test_f1_a_question_named_in_waiting_on_makes_a_dated_wait_a_block(self):
+        cards = {c["employee"]: c for c in self.get_json(self.t["read"], "/v1/now.json")["employees"]}
+        self.assertEqual(cards["emp-sam"]["blocked"]["work_id"], NAMED)
+        self.assertEqual(cards["emp-sam"]["blocked"]["to"], ["david"])
+        card = self.cards("david")["Sam"]
+        self.assertIn("<dt>Blocked</dt>", card)
+        self.assertIn("Needs your answer: a question, open 2 h.", visible(card))  # no linked work: no title
+
     # ---- F2 ---------------------------------------------------------------------------------------------------
     def test_f2_question_to_the_viewer_needs_an_answer(self):
         text = visible(self.cards("david")["Rowan"])
@@ -163,6 +180,7 @@ class PlainStatus2Test(ServerCase):
             self.assertIn(title, before)
             self.assertNotIn(title, finished)
         self.assertNotIn("Recently finished thing", before)
+        self.assertLess(finished.index("Latest finished thing"), finished.index("Recently finished thing"))
         text = visible(body)
         self.assertNotIn("Old finished thing", text)
         self.assertNotIn("Long cancelled thing", text)
