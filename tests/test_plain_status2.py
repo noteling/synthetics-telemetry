@@ -164,7 +164,7 @@ class PlainStatus2Test(ServerCase):
         self.assertEqual([(t["work_id"], t["holds_up"]) for t in cards["emp-sam"]["todos"]], [(None, True)])
         card = self.cards("david")["Sam"]
         self.assertEqual(self.work(card), "Working on Pick a name — waiting on you")
-        self.assertIn("Answer Sam's question in Telegram (asked 2 h ago) — unlocks: an assignment it did not name"
+        self.assertIn("Answer Sam's question in Telegram — unlocks: an assignment it did not name"
                       " — holds up the work above", visible(card))
 
     def test_f2_a_past_due_wait_is_tagged(self):
@@ -175,7 +175,7 @@ class PlainStatus2Test(ServerCase):
     # ---- F2 ---------------------------------------------------------------------------------------------------
     def test_f2_question_to_the_viewer_is_a_todo(self):
         text = visible(self.cards("david")["Rowan"])
-        self.assertIn("Your to-dos Answer Rowan's question in Telegram (asked 30 min ago) — unlocks: Ship the relay"
+        self.assertIn("Your to-dos Answer Rowan's question in Telegram — unlocks: Ship the relay"
                       " release — holds up the work above", text)
         self.assertNotIn("A person has to answer", text)
 
@@ -206,9 +206,9 @@ class PlainStatus2Test(ServerCase):
         card = self.cards("david")["Kim"]
         items = re.findall(r"<li>(.*?)</li>", re.search(r"<dt>Your to-dos</dt><dd>(.*?)</dd>", card).group(1))
         self.assertEqual([visible(i) for i in items], [
-            "Answer Kim's question in Telegram (asked 3 h ago) — unlocks: Pick the logo colour"
+            "Answer Kim's question in Telegram — unlocks: Pick the logo colour"
             " — not holding up current work",
-            "Answer Kim's question in Telegram (asked 1 h ago) — unlocks: an assignment it did not name"
+            "Answer Kim's question in Telegram — unlocks: an assignment it did not name"
             " — holds up the work above"])
         self.assertNotIn("Nothing needed from you", visible(card))
         self.assertIn("Nothing needed from you.", visible(self.cards("ann")["Kim"]))

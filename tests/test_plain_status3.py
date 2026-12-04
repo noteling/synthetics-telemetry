@@ -9,7 +9,7 @@ S2  Work line: "Working on <assignment>" with its state: "working now", "waiting
     A bookkeeping session spread over many works, or a later bulk retitle, does not move the card. Idle when there is no open assignment or the
     newest has not moved for over 24 h.
 S3  "For you" becomes "Your to-dos": one line per open question to the viewer, "Answer <asker>'s question in
-    Telegram (asked <age>) — unlocks: <the question's assignment> — holds up the work above" only when the shown
+    Telegram — unlocks: <the question's assignment> — holds up the work above" only when the shown
     assignment waits on that question, else "— not holding up current work". No card says "blocked".
 S4  A to-do line uses the assignment's current title (a later retitle wins).
 """
@@ -289,12 +289,12 @@ class PlainStatus3Test(ServerCase):
     # ---- S3 ---------------------------------------------------------------------------------------------------
     def test_s3_todo_line_says_what_and_what_it_unlocks(self):
         self.assertEqual(self.dd(self.cards("david")["Codex"], "Your to-dos"),
-                         "Answer Codex's question in Telegram (asked 3 h ago) — unlocks: First live test click"
+                         "Answer Codex's question in Telegram — unlocks: First live test click"
                          " — not holding up current work")
 
     def test_s3_todo_holds_up_only_the_shown_work(self):
         self.assertEqual(self.dd(self.cards("david")["Rowan"], "Your to-dos"),
-                         "Answer Rowan's question in Telegram (asked 1 h ago) — unlocks: Ship the relay release"
+                         "Answer Rowan's question in Telegram — unlocks: Ship the relay release"
                          " — holds up the work above")
 
     def test_s3_one_line_per_question(self):
@@ -304,9 +304,9 @@ class PlainStatus3Test(ServerCase):
         card = self.cards("david")["Codex"]
         items = re.findall(r"<li>(.*?)</li>", re.search(r"<dt>Your to-dos</dt><dd>(.*?)</dd>", card, re.S).group(1))
         self.assertEqual([visible(i) for i in items], [
-            "Answer Codex's question in Telegram (asked 3 h ago) — unlocks: First live test click"
+            "Answer Codex's question in Telegram — unlocks: First live test click"
             " — not holding up current work",
-            "Answer Codex's question in Telegram (asked 1 h ago) — unlocks: Admin portal status split"
+            "Answer Codex's question in Telegram — unlocks: Admin portal status split"
             " — holds up the work above"])
 
     def test_s3_a_question_on_ready_work_holds_nothing_up(self):
