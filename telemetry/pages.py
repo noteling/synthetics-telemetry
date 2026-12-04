@@ -166,15 +166,6 @@ def _age(seconds):
     return "just now" if int(seconds) < 60 else "%s ago" % _dur(seconds)
 
 
-def _asked(q):
-    """One question to the viewer as plain words: what it is about (its assignment's cleaned title; under 3 words
-    left after cleaning reads 'a question') and how long ago it was asked. The question's own text is never here:
-    the contract does not carry it (no message bodies)."""
-    about = plain(q.get("work_title"))
-    about = "about " + about if len(about.split()) >= 3 else "a question"
-    return "%s, asked %s" % (about, _age(q["age_s"]))
-
-
 def _usd(x):
     return "" if x is None else "$%.2f" % x
 
@@ -332,8 +323,8 @@ def todo_text(todo, asker):
     """plain3 S3: what to do, what it unlocks, and whether it holds up the work shown above. No question body."""
     about = plain(todo.get("work_title"))
     about = about if len(about.split()) >= 3 else "an assignment it did not name"
-    return "Answer %s's question %s (asked %s) — unlocks: %s — %s" % (
-        asker, ANSWER_IN, _age(todo["age_s"]), about,
+    return "Answer %s's question %s — unlocks: %s — %s" % (  # Codex's wording, 12-04 13:56Z: no age, one line
+        asker, ANSWER_IN, about,
         "holds up the work above" if todo["holds_up"] else "not holding up current work")
 
 
