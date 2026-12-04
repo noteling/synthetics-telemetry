@@ -34,6 +34,9 @@ All take `--data DIR` first (in the container: `docker exec <c> python -m teleme
 - `/login` → `/` (Now), `/assignments`, `/diagnostics`. No JavaScript; Now refreshes every 60 s. Every page uses one
   stylesheet served by the app at `/static/app.css` (system fonts, light and dark following the browser); the CSP
   allows styles only from it (`style-src 'self'`) and nothing else from anywhere, so the pages work offline.
+- Diagnostics "Gaps" lists seq ranges a source never sent. From Lantern they are normal and grow with every pass:
+  `seq` is the home's audit seq and Lantern sends only work, run and question rows, so memory, outbox, event,
+  job and runtime rows leave gaps. A gap is a loss only if the home has a work/run/question row inside it.
 - Now shows a health pill per employee (see "v2 (Now v2)" in contract.md). A client still on v1 shows ⚪ "health
   unknown", never red.
 - The tenant comes only from the session cookie. Tokens never open these pages and the cookie never opens the
