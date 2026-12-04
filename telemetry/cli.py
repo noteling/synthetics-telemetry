@@ -87,6 +87,24 @@ def cmd_rebuild(args, out):
         store.close()
 
 
+def cmd_setting(args, out):
+    """Show the Now v2 health thresholds of a tenant, or set one (a positive integer)."""
+    from .store import HEALTH_DEFAULTS
+    store = TenantStore(args.data, args.tenant)
+    try:
+        if args.key is not None:
+            if args.key not in HEALTH_DEFAULTS:
+                raise SystemExit("setting: KEY must be one of %s" % ", ".join(sorted(HEALTH_DEFAULTS)))
+            if args.value is None or not args.value.isdigit() or int(args.value) < 1:
+                raise SystemExit("setting: VALUE must be a positive integer")
+            store.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                               (args.key, str(int(args.value))))
+        for key, value in sorted(store.health_settings().items()):
+            print("%s %d" % (key, value), file=out)
+    finally:
+        store.close()
+
+
 def cmd_export_tenant(args, out):
     store = TenantStore(args.data, args.tenant)
     try:
@@ -176,6 +194,11 @@ def parser():
     t = sub.add_parser("rebuild")
     t.add_argument("tenant")
     t.set_defaults(func=cmd_rebuild)
+    t = sub.add_parser("setting", help="show or set a Now v2 health threshold")
+    t.add_argument("tenant")
+    t.add_argument("key", nargs="?")
+    t.add_argument("value", nargs="?")
+    t.set_defaults(func=cmd_setting)
     t = sub.add_parser("export-tenant")
     t.add_argument("tenant")
     t.add_argument("out", help="new NDJSON file (refused if it exists)")

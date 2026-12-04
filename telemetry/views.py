@@ -1,4 +1,7 @@
-"""The two v1 views (Now, Assignments) and diagnostics, computed at read time from one tenant file.
+"""The views (Now, Assignments) and diagnostics, computed at read time from one tenant file.
+
+Now v2 adds a health verdict per employee (classify_health), computed here from observations only: a threshold
+changed in settings re-colours history without any client resending.
 
 Every function takes a TenantStore and the read time; nothing here can name another tenant.
 """
@@ -68,9 +71,118 @@ def _employees(conn):
         "SELECT id, COALESCE(name, id), last_received_at FROM employees WHERE kind = 'employee' ORDER BY id")]
 
 
+AI_FAILURES = ("provider_quota", "provider_outage", "provider_auth", "timeout")
+LEVEL_TIER = {"red": 1, "yellow": 2}
+
+
+def _health_rows(conn):
+    out = {}
+    for row in conn.execute(
+            "SELECT employee, observed_at, received_at, alive, paused_reason, paused_kind, paused_until, "
+            "inbox_pending, inbox_oldest_at FROM health ORDER BY employee, sort_key"):
+        out.setdefault(row[0], []).append(dict(zip(
+            ("observed_at", "received_at", "alive", "paused_reason", "paused_kind", "paused_until", "inbox_pending",
+             "inbox_oldest_at"), row[1:])))
+    return out
+
+
+def _ended_runs(conn):
+    """employee -> [(ended_at, outcome, failure)] newest first."""
+    out = {}
+    for employee, ended_at, outcome, failure in conn.execute(
+            "SELECT r.employee, r.ended_at, r.outcome, f.failure FROM runs r LEFT JOIN run_failure f ON f.run_id = r.id "
+            "ORDER BY r.employee, r.ended_at DESC, r.id DESC"):
+        out.setdefault(employee, []).append((ended_at, outcome, failure))
+    return out
+
+
+def _short(ts):
+    """A timestamp as people read it in a reason: 2026-12-03 11:40Z (the exact value is in `since`/`detail`)."""
+    return "%s %sZ" % (ts[:10], ts[11:16])
+
+
+def _trailing_since(obs, test):
+    """observed_at of the first observation of the trailing run of observations for which test(o) holds."""
+    since = None
+    for o in reversed(obs):
+        if not test(o):
+            break
+        since = o["observed_at"]
+    return since
+
+
+def classify_health(obs, ended, open_run_at, now, limits):
+    """One employee's health verdict. obs: its employee.health rows, oldest first; ended: its ended runs, newest
+    first; open_run_at: start of its open session (None if none). First match wins (docs/contract.md, Now v2)."""
+    if not obs:
+        return {"state": "unknown", "level": "grey", "reason": "health unknown (client v1)", "since": None,
+                "detail": None}
+    last = obs[-1]
+    detail = {"alive": None if last["alive"] is None else bool(last["alive"]),
+              "paused": None if last["paused_reason"] is None else {
+                  "reason": last["paused_reason"], "kind": last["paused_kind"], "until": last["paused_until"]},
+              "inbox_pending": last["inbox_pending"], "inbox_oldest_at": last["inbox_oldest_at"],
+              "last_report_at": last["received_at"]}
+
+    def verdict(state, level, reason, since):
+        return {"state": state, "level": level, "reason": reason, "since": since, "detail": detail}
+
+    minutes = lambda n: format_ts(now - timedelta(minutes=n))  # noqa: E731
+    reason = last["paused_reason"]
+    if last["received_at"] < minutes(limits["health_stale_min"]):
+        return verdict("down", "red", "down: no reports since %s" % _short(last["received_at"]), last["received_at"])
+    # F1: one alive=false pass may be a read between the worker's truncate and its pid write; null never counts.
+    if len(obs) >= 2 and obs[-1]["alive"] == 0 and obs[-2]["alive"] == 0:
+        return verdict("down", "red", "down: worker not running",
+                       _trailing_since(obs, lambda o: o["alive"] == 0))
+    k = limits["ai_fail_runs"]
+    streak = 0
+    for ended_at, outcome, failure in ended:
+        if outcome != "failed" or failure not in AI_FAILURES:
+            break
+        streak += 1
+    if streak >= k:
+        return verdict("ai_failing", "red", "AI failing: last %d sessions failed (%s)" % (streak, ended[0][2]),
+                       ended[streak - 1][0])
+    if reason == "recent_failures":
+        return verdict("ai_failing", "red", "AI failing: worker stopped after repeated failures",
+                       _trailing_since(obs, lambda o: o["paused_reason"] == reason))
+    if reason in ("provider", "host_slept"):
+        text = "AI failing: %s, retrying" % ("host slept" if reason == "host_slept" else
+                                             "provider %s" % (last["paused_kind"] or "unavailable"))
+        if last["paused_until"]:
+            text += " at %s" % _short(last["paused_until"])
+        return verdict("ai_failing", "yellow", text, _trailing_since(obs, lambda o: o["paused_reason"] == reason))
+    if open_run_at is not None and open_run_at < minutes(limits["stuck_run_min"]):
+        return verdict("stuck", "red", "stuck: session open since %s" % _short(open_run_at), open_run_at)
+    oldest = last["inbox_oldest_at"]
+    if (open_run_at is None and last["alive"] != 0 and reason is None and last["inbox_pending"] and oldest
+            and oldest < minutes(limits["stuck_inbox_min"])):
+        return verdict("stuck", "red", "stuck: %d inputs waiting since %s" % (last["inbox_pending"], _short(oldest)), oldest)
+    if open_run_at is not None:
+        return verdict("working", "green", "working", open_run_at)
+    if reason is not None:
+        text = "idle: daily limit" if reason == "daily_limit" else "idle: paused"
+        if last["paused_until"]:
+            text += " until %s" % _short(last["paused_until"])
+        return verdict("idle", "yellow", text, _trailing_since(obs, lambda o: o["paused_reason"] == reason))
+    since = ended[0][0] if ended else obs[0]["observed_at"]
+    return verdict("idle", "green", "idle", since)
+
+
 def now_view(store, now):
     conn = store.conn
     now_s = format_ts(now)
+    limits = store.health_settings()
+    health_rows = _health_rows(conn)
+    ended_runs = _ended_runs(conn)
+    a2a_cutoff = format_ts(now - timedelta(minutes=limits["a2a_after_min"]))
+    open_qs = {}
+    for qid, employee, to_id, to_kind, work_id, asked_at in conn.execute(
+            "SELECT id, employee, to_id, to_kind, work_id, asked_at FROM questions "
+            "WHERE closed_at IS NULL AND asked_at IS NOT NULL ORDER BY asked_at, id"):
+        open_qs.setdefault(employee, []).append(
+            {"question_id": qid, "to": to_id, "to_kind": to_kind, "work_id": work_id, "asked_at": asked_at})
     open_cutoff = format_ts(now - timedelta(hours=OPEN_RUN_HOURS))
     works = _works(conn)
     titles = {w["work_id"]: w["title"] for w in works}
@@ -125,19 +237,48 @@ def now_view(store, now):
         owner_q = questions.get(eid, [])
         overdue = any(w["wake_at"] is not None and w["wake_at"] < now_s for w in blockers)
         needs_human = bool(owner_q) or overdue or state == "unknown"
+        mine_q = open_qs.get(eid, [])
+        if blocker is not None:
+            b = blockers[0]
+            on = {q["to_kind"] for q in mine_q
+                  if q["work_id"] == b["work_id"] or q["question_id"] in json.loads(b["waiting_on"] or "[]")}
+            blocker["on"] = "human" if "human" in on else ("agent" if "employee" in on else "unclassified")
+        # The session the health verdict sees: an open run that started after the last ended one (an older open
+        # start whose end never arrived is not the current session).
+        ended = ended_runs.get(eid, [])
+        current_runs = [r for r in runs if not ended or r[1] > ended[0][0]]
+        a2a = [dict(q, age_s=_age(now, q["asked_at"])) for q in mine_q
+               if q["to_kind"] == "employee" and q["asked_at"] < a2a_cutoff]
+        for q in a2a:
+            del q["to_kind"]
+        health = classify_health(health_rows.get(eid, []), ended,
+                                 current_runs[0][1] if current_runs else None, now, limits)
+        # The badge stays the agent's own health; the row turns amber once an agent wait passes a2a_after_min.
+        row_level = health["level"]
+        if a2a and row_level not in ("red", "yellow"):
+            row_level = "yellow"
         cards.append({
             "employee": eid, "name": emp["name"], "state": state, "since": since, "waiting_on": waiting_on,
             "current": current, "oldest_blocker": blocker, "owner_questions": owner_q,
-            "needs_human": needs_human, "last_received_at": emp["last_received_at"]})
+            "needs_human": needs_human, "last_received_at": emp["last_received_at"],
+            "health": health, "row_level": row_level, "agent_waits": a2a})
 
     rank = {"waiting": 3, "ready": 4, "working": 5, "idle": 6, "unknown": 2}
 
-    def sort_key(card):
+    def v1_key(card):
         if card["owner_questions"]:
             return (1, card["owner_questions"][0]["asked_at"], card["employee"])
         if card["needs_human"]:
             return (2, card["since"] or "", card["employee"])
         return (rank[card["state"]], card["since"] or "", card["employee"])
+
+    def sort_key(card):
+        # Now v2: human questions first, then red, then yellow health; within a tier the v1 order. Among the rest,
+        # rows that need a human come first, then rows turned amber by an agent wait, then healthy rows. A v1-only
+        # employee (grey) with no agent wait keeps exactly its v1 place.
+        tier = 0 if card["owner_questions"] else LEVEL_TIER.get(card["health"]["level"], 3)
+        sub = 0 if tier < 3 or card["needs_human"] else (1 if card["row_level"] == "yellow" else 2)
+        return (tier, sub, v1_key(card))
 
     cards.sort(key=sort_key)
     return {"as_of": now_s, "employees": cards}

@@ -1,11 +1,12 @@
-# Ingest contract v1
+# Ingest contract v1 and v2
 
 This is the one contract every client implements (Synthetics' exporter, #177, included). The server code that
 enforces it is `telemetry/contract.py`; `tests/test_contract.py` has a test for each rule.
 
 ## Versioning
-Every envelope carries `"v": 1`. Any other value, or no `v`, is rejected with `retry:false` and the error
-`unsupported version`. **Adding a field (anywhere) means v2**: the server will then accept v1 and v2 side by side, so
+Every envelope carries `"v": 1` or `"v": 2`. Any other value, or no `v`, is rejected with `retry:false` and the error
+`unsupported version`. v2 (Now v2) is v1 plus the type `employee.health` and the `run.ended` field `failure`; every
+other v1 type is the same in v2. A v2 type or field under `"v": 1` is rejected like any unknown one. **Adding a field (anywhere) means v2**: the server will then accept v1 and v2 side by side, so
 clients move on their own schedule. Within a version the schemas are closed (see "Strict").
 
 ## Transport
@@ -44,9 +45,9 @@ equal the label. Read tokens (type `read`) only read the JSON views (`/v1/now.js
 ```
 | field | rule |
 |---|---|
-| `v` | integer `1` |
+| `v` | integer `1` or `2` |
 | `id` | `[A-Za-z0-9._:-]{1,128}`, unique within the tenant. Make it deterministic (Synthetics: `<employee>:<audit seq>`) so a re-export gives the same ids |
-| `type` | one of the seven types below |
+| `type` | one of the seven v1 types below; v2 adds `employee.health` |
 | `occurred_at` | RFC 3339 UTC (`Z` or `+00:00`, up to 6 fraction digits). More than 5 min ahead of the server's receive time → stored as the receive time and counted (`clamped`) |
 | `source` | the reporting client's stable id (same id rule); must equal the token label |
 | `seq` | optional integer ≥ 0, increasing per source. Used for ordering ties and the gap display only; nothing waits for a gap |
@@ -73,6 +74,38 @@ cap is rejected, not truncated, so the client sees its bug. Booleans are not int
 | `question.closed` | `question_id`; `outcome` `answered`\|`closed`\|`withdrawn`; `closed_at` ts |
 
 Lists hold at most 50 items.
+
+### v2 (Now v2)
+| type | data |
+|---|---|
+| `run.ended` | as v1, plus `failure` opt `provider_quota`\|`provider_outage`\|`provider_auth`\|`host_slept`\|`timeout`\|`error` (null when the run did not fail) |
+| `employee.health` | `alive` opt boolean (null = could not tell); `alive_how` `pid`\|`none`; `paused` opt `{reason: daily_limit\|provider\|recent_failures\|host_slept\|other, kind: opt quota\|outage\|auth\|slept, until: opt ts}`; `inbox_pending` int ≥ 0; `inbox_oldest_at` opt ts; `observed_at` ts |
+
+`employee.health` is an observation, sent by the client on change and at least every 2 minutes. It carries counts,
+enums and timestamps only. The server keeps every observation and decides the health shown on Now when the view is
+read, so a changed threshold re-colours history without a resend. First match wins:
+
+| health | when (defaults; per tenant: `setting ID KEY VALUE`) |
+|---|---|
+| 🔴 down | the newest observation arrived more than `health_stale_min` (10) min ago, or the last **two** say `alive: false` (one false read is not enough; `null` never counts) |
+| 🔴 AI failing | the last `ai_fail_runs` (3) ended runs all failed with a provider failure or `timeout`, or paused `recent_failures` |
+| 🟡 AI failing | paused `provider` or `host_slept` (the worker retries at `until`) |
+| 🔴 stuck | the open session started more than `stuck_run_min` (45) min ago, or (no session, not paused, not known dead) the oldest waking input is older than `stuck_inbox_min` (15) min |
+| 🟢 working | an open session |
+| 🟡 idle | paused `daily_limit` or `other` |
+| 🟢 idle | otherwise |
+| ⚪ unknown | no `employee.health` ever (a v1-only client): never red |
+
+An open session is a `run.started` with no `run.ended` that started after the employee's last ended run. Each verdict
+has a `since` (when that state began) and a `reason` built only from enums, counts and timestamps. Now also lists a
+question to another employee as an agent wait once it is open longer than `a2a_after_min` (120) min, and labels the
+oldest blocker `human`, `agent` or `unclassified` (a free-text `waiting_for` with no question behind it; the page shows
+it as "Waiting for", with no chip). An agent wait leaves the health badge alone but sets the row's `row_level` to
+`yellow` when the health is green or grey: the card turns amber and sorts above healthy rows, below red rows and rows
+that need a human.
+
+Rollout: a v1 server rejects v2 lines with `retry:false`, and a client that moves its cursor past rejected lines would
+lose them. Upgrade the server first, then switch clients to v2.
 
 `work.upsert` is the full current state of the work's public fields, not a delta. Status comes only from it:
 `work.evidence` appends evidence and never sets status, so a late evidence event can't undo a reopen. Send the

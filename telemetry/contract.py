@@ -1,4 +1,7 @@
-"""Ingest contract v1: strict envelope and per-type data schemas (docs/contract.md).
+"""Ingest contract v1 and v2: strict envelope and per-type data schemas (docs/contract.md).
+
+v2 = v1 + the type employee.health + run.ended data.failure (Now v2). The server accepts both side by side;
+a field or type of v2 under "v": 1 is rejected like any unknown field.
 
 Unknown fields are rejected at every level: this is the server half of the "no bodies" rule.
 Over-cap text is rejected, never truncated. Timestamps are normalised to fixed-width UTC
@@ -12,7 +15,8 @@ import math
 import re
 from datetime import datetime, timezone
 
-VERSION = 1
+VERSION = 1  # the first contract; VERSIONS lists every one the server accepts
+VERSIONS = (1, 2)
 ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00)$")
 MAX_LIST = 50
@@ -46,7 +50,7 @@ def parse_ts(text):
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
 
 
-# Field specs. kind: id | ts | text | int | number | enum | list | object | data
+# Field specs. kind: id | ts | text | int | number | bool | enum | list | object | data
 def F(kind, required=True, **opts):
     spec = dict(opts)
     spec["kind"] = kind
@@ -115,16 +119,43 @@ DATA_SCHEMAS = {
     },
 }
 
-ENVELOPE = {
-    "v": F("int"),
-    "id": F("id"),
-    "type": F("enum", values=tuple(sorted(DATA_SCHEMAS))),
-    "occurred_at": F("ts"),
-    "source": F("id"),
-    "seq": opt("int", min=0),
-    "employee": F("id"),
-    "data": F("data"),
+FAILURES = ("provider_quota", "provider_outage", "provider_auth", "host_slept", "timeout", "error")
+PAUSED = {
+    "reason": F("enum", values=("daily_limit", "provider", "recent_failures", "host_slept", "other")),
+    "kind": opt("enum", values=("quota", "outage", "auth", "slept")),
+    "until": opt("ts"),
 }
+
+# v2: every v1 type unchanged, run.ended gains `failure`, and the new type employee.health (counts, enums and
+# timestamps only: no text field, so no body can travel in it).
+DATA_SCHEMAS_V2 = dict(DATA_SCHEMAS)
+DATA_SCHEMAS_V2["run.ended"] = dict(DATA_SCHEMAS["run.ended"], failure=opt("enum", values=FAILURES))
+DATA_SCHEMAS_V2["employee.health"] = {
+    "alive": opt("bool"),
+    "alive_how": F("enum", values=("pid", "none")),
+    "paused": opt("object", fields=PAUSED),
+    "inbox_pending": F("int", min=0),
+    "inbox_oldest_at": opt("ts"),
+    "observed_at": F("ts"),
+}
+SCHEMAS = {1: DATA_SCHEMAS, 2: DATA_SCHEMAS_V2}
+
+
+def _envelope(schemas):
+    return {
+        "v": F("int"),
+        "id": F("id"),
+        "type": F("enum", values=tuple(sorted(schemas))),
+        "occurred_at": F("ts"),
+        "source": F("id"),
+        "seq": opt("int", min=0),
+        "employee": F("id"),
+        "data": F("data"),
+    }
+
+
+ENVELOPE = _envelope(DATA_SCHEMAS)
+ENVELOPES = {v: _envelope(schemas) for v, schemas in SCHEMAS.items()}
 
 
 def _is_int(value):
@@ -165,6 +196,10 @@ def _check(value, spec, path):
         if "min" in spec and value < spec["min"]:
             raise ContractError("schema: %s below %s" % (path, spec["min"]))
         return float(value)
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise ContractError("schema: %s must be true or false" % path)
+        return value
     if kind == "enum":
         if value not in spec["values"]:
             raise ContractError("schema: %s not in %s" % (path, "|".join(spec["values"])))
@@ -218,11 +253,12 @@ def validate_line(text):
     if not isinstance(obj, dict):
         raise ContractError("schema: envelope must be an object")
     event_id = obj.get("id") if isinstance(obj.get("id"), str) else None
-    if not (_is_int(obj.get("v")) and obj.get("v") == VERSION):
+    version = obj.get("v")
+    if not (_is_int(version) and version in VERSIONS):
         raise ContractError("unsupported version", event_id)
     try:
-        env = _check_fields(obj, ENVELOPE, "")
-        env["data"] = _check_fields(obj["data"], DATA_SCHEMAS[env["type"]], "data.")
+        env = _check_fields(obj, ENVELOPES[version], "")
+        env["data"] = _check_fields(obj["data"], SCHEMAS[version][env["type"]], "data.")
     except ContractError as exc:
         exc.event_id = event_id
         raise

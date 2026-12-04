@@ -26,11 +26,16 @@ All take `--data DIR` first (in the container: `docker exec <c> python -m teleme
 | `viewer add ID LOGIN` | viewer of one tenant; prints a one-time password, changed at first login |
 | `viewer disable LOGIN` | ends every session of it at once |
 | `rebuild ID` | replay the raw log into the views |
+| `setting ID [KEY VALUE]` | show the Now v2 health thresholds, or set one (minutes; `ai_fail_runs` a count): `health_stale_min`, `ai_fail_runs`, `stuck_inbox_min`, `stuck_run_min`, `a2a_after_min` |
 | `export-tenant ID FILE` | the raw log as NDJSON, mode 0600; refuses an existing FILE |
 | `delete-tenant ID --confirm ID` | removes the tenant's file and its control rows; irreversible |
 
 ## Viewers
-- `/login` → `/` (Now), `/assignments`, `/diagnostics`. No JavaScript; Now refreshes every 60 s.
+- `/login` → `/` (Now), `/assignments`, `/diagnostics`. No JavaScript; Now refreshes every 60 s. Every page uses one
+  stylesheet served by the app at `/static/app.css` (system fonts, light and dark following the browser); the CSP
+  allows styles only from it (`style-src 'self'`) and nothing else from anywhere, so the pages work offline.
+- Now shows a health pill per employee (see "v2 (Now v2)" in contract.md). A client still on v1 shows ⚪ "health
+  unknown", never red.
 - The tenant comes only from the session cookie. Tokens never open these pages and the cookie never opens the
   JSON twin or ingest.
 - Session cookie: 32 random bytes, only its SHA-256 stored; `HttpOnly; Secure; SameSite=Strict`; 14 days, sliding.
