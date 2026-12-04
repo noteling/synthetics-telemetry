@@ -4,8 +4,9 @@ S1  Each card splits in two. System: the health badge and one plain reason only 
     Stuck / Paused). Work: what it is doing. The red "needs a person" tag is gone from the card head.
 S2  Work line: "Working on <assignment>" with its state: "working now", "waiting on <names>" (a question to the
     viewer reads "you"), "next step <when>" (a dated wait with no question), "waiting: <its reason>" (text only),
-    or "Idle". The assignment shown is the most recently active open one: a running session's own works first,
-    else the newest of last update and last finished session on it. Idle when there is no open assignment or the
+    or "Idle". The assignment shown: a running session's own works first; else the one recent sessions focused on
+    (share of each session, newer sessions count double); else the newest of last update and last session on it.
+    A bookkeeping session spread over many works, or a later bulk retitle, does not move the card. Idle when there is no open assignment or the
     newest has not moved for over 24 h.
 S3  "For you" becomes "Your to-dos": one line per open question to the viewer, "Answer <asker>'s question in
     Telegram (asked <age>) — unlocks: <the question's assignment> — holds up the work above" only when the shown
@@ -75,7 +76,13 @@ def fixture():
           job("emp-codex", 5, PORTAL, "Admin portal status split", "waiting", DAY + "11:50:00Z", priority=85,
               waiting_for="Vesper builds the split", waiting_on=["qv"]),
           asked("emp-codex", 6, "qv", "emp-vesper", "employee", "11:50:00", PORTAL),
-          health("emp-codex", 7, "11:59:00")]
+          run_ended("emp-codex", 7, "run-c1", "11:00:00", "11:20:00", [PORTAL]),
+          run_ended("emp-codex", 8, "run-c2", "11:30:00", "11:45:00", [PORTAL]),
+          # a later bookkeeping session touches every open work and retitles the old top-priority one last
+          run_ended("emp-codex", 9, "run-c3", "11:52:00", "11:56:00", [TOP, CLICK, PORTAL]),
+          job("emp-codex", 10, TOP, "Top priority: see hear speak act", "waiting", DAY + "11:57:00Z", priority=100,
+              waiting_for="David's time slot", waiting_on=["qc"]),
+          health("emp-codex", 11, "11:59:00")]
     # Quill: two priority-50 waits; the relay one sorts first by ID but the camera one moved last
     e += [person("emp-quill", "Quill"),
           job("emp-quill", 1, RELAY, "Relay follow-up from Monday", "waiting", "2026-12-01T10:00:00Z",
@@ -193,6 +200,14 @@ class PlainStatus3Test(ServerCase):
     def test_s2_an_open_session_shows_its_own_work(self):
         self.assertEqual(self.dd(self.cards()["Vesper"], "Work"), "Working on Status split build — working now")
 
+    def test_s2_a_bookkeeping_session_or_retitle_does_not_move_the_card(self):
+        cards = self.now()
+        self.assertEqual(cards["emp-codex"]["work"]["work_id"], PORTAL)  # focus 1/3 + 1/2 + 1/4 beats 1/3 + 0
+        store = self.open_store(self.t["tenant"])
+        for event in (run_ended("emp-codex", 13, "run-c4", "11:57:00", "11:58:00", [TOP]),):
+            self.assertFalse(store.ingest([json.dumps(event)], event["source"], received_at(event))["rejected"])
+        self.assertEqual(self.now()["emp-codex"]["work"]["work_id"], TOP)  # one full newest session moves it
+
     def test_s2_a_finished_session_counts_as_activity(self):
         self.assertTrue(self.dd(self.cards()["Sam"], "Work").startswith("Working on Early updated work"))
 
@@ -247,7 +262,7 @@ class PlainStatus3Test(ServerCase):
 
     def test_s3_one_line_per_question(self):
         store = self.open_store(self.t["tenant"])
-        event = asked("emp-codex", 8, "qc2", "david", "human", "11:00:00", PORTAL)
+        event = asked("emp-codex", 12, "qc2", "david", "human", "11:00:00", PORTAL)
         self.assertFalse(store.ingest([json.dumps(event)], event["source"], received_at(event))["rejected"])
         card = self.cards("david")["Codex"]
         items = re.findall(r"<li>(.*?)</li>", re.search(r"<dt>Your to-dos</dt><dd>(.*?)</dd>", card, re.S).group(1))
