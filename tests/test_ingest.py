@@ -43,7 +43,7 @@ class IngestTest(ServerCase):
 
     def test_unsupported_version_is_permanent(self):
         obj = json.loads(ev(1))
-        obj["v"] = 2
+        obj["v"] = 3  # v1 and v2 are accepted (Now v2); any other version is permanent
         body = self.ingest(self.tokens["emp-a"], [json.dumps(obj)]).json()
         self.assertEqual(body["rejected"], [{"line": 1, "id": "emp-a:1", "error": "unsupported version", "retry": False}])
 

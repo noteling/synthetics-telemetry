@@ -46,8 +46,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(event["data"]["updated_at"], "2026-12-03T10:00:00.500000Z")
         self.assertEqual(event["occurred_at"], "2026-12-03T10:00:00.000000Z")
 
-    def test_version_other_than_1_is_unsupported(self):
-        for v in (2, 0, "1", None):
+    def test_version_other_than_1_or_2_is_unsupported(self):
+        for v in (3, 0, "1", "2", None, True):
             obj = envelope()
             obj["v"] = v
             self.assertRejected(obj, "unsupported version")

@@ -41,6 +41,19 @@ class CliTest(ServerCase):
         self.run_cli("tenant", "disable", tenant)
         self.assertEqual(call(self.app, "GET", "/v1/now.json", headers=bearer(read)).code, 401)
 
+    def test_setting_shows_and_sets_only_health_thresholds(self):
+        t = self.tenant("Alpha")
+        shown = self.run_cli("setting", t["tenant"])
+        self.assertEqual(shown, "a2a_after_min 120\nai_fail_runs 3\nhealth_stale_min 10\nstuck_inbox_min 15\n"
+                                "stuck_run_min 45\n")
+        self.assertIn("ai_fail_runs 5\n", self.run_cli("setting", t["tenant"], "ai_fail_runs", "5"))
+        self.assertEqual(self.open_store(t["tenant"]).health_settings()["ai_fail_runs"], 5)
+        for bad in (("burn_usd", "3"), ("ai_fail_runs", "0"), ("ai_fail_runs", "-2"), ("ai_fail_runs", "x"),
+                    ("ai_fail_runs",)):
+            with self.assertRaises(SystemExit):
+                self.run_cli("setting", t["tenant"], *bad)
+        self.assertIn("ai_fail_runs 5\n", self.run_cli("setting", t["tenant"]))
+
     def test_revoke_needs_stdin(self):
         with self.assertRaises(SystemExit):
             self.run_cli("token", "revoke", stdin="")
