@@ -16,6 +16,7 @@ OPEN_RUN_HOURS = 2
 WINDOW_DAYS = 7
 OPEN = ("ready", "waiting")
 STALE_HOURS = 24  # plain3: an open assignment that has not moved for longer than this leaves its employee idle
+FOCUS_SESSIONS = 6  # plain3: how many recent sessions decide which assignment a card shows
 
 
 def _money(x):
@@ -74,16 +75,43 @@ def _last_session_end(conn):
     ).fetchall())
 
 
+def _sessions(conn):
+    """employee -> [{work_id: share}] of its finished sessions, newest first (attributed ones only)."""
+    out, order = {}, {}
+    for employee, run_id, work_id, share in conn.execute(
+            "SELECT r.employee, r.id, rw.work_id, rw.share FROM runs r JOIN run_works rw ON rw.run_id = r.id "
+            "ORDER BY r.employee, r.ended_at DESC, r.id DESC"):
+        runs = out.setdefault(employee, [])
+        if order.get(employee) != run_id:
+            order[employee] = run_id
+            runs.append({})
+        runs[-1][work_id] = runs[-1].get(work_id, 0) + (share or 0)
+    return out
+
+
+def _focus(open_ids, sessions):
+    """work_id -> focus score: each of the last FOCUS_SESSIONS sessions that touched an open assignment gives it its
+    share, halved for every newer such session. A session spread over many works (bookkeeping) counts little; one
+    full newest session outweighs all older ones together."""
+    score = {}
+    recent = [s for s in sessions if open_ids.intersection(s)][:FOCUS_SESSIONS]
+    for i, shares in enumerate(recent):
+        for work_id, share in shares.items():
+            if work_id in open_ids:
+                score[work_id] = score.get(work_id, 0) + share * 0.5 ** i
+    return score
+
+
 def _activity(work, session_end):
     """When an assignment last moved: its own last update or the end of the last session that worked on it."""
     return max(work["updated_at"] or "", session_end.get(work["work_id"]) or "")
 
 
-def work_line(mine, live_works, questions, session_end, now):
+def work_line(mine, live_works, questions, session_end, now, sessions=()):
     """plain3: the one assignment a card shows and its state (Codex rulings 12-04).
 
-    Shown: a running session's own open assignments first, else every open assignment; of those the most recently
-    active (_activity), ties by work id. State: working (a session is open now), idle (no open assignment, or the
+    Shown: a running session's own open assignments first, else every open assignment; of those the one recent
+    sessions focused on (_focus), then the most recently active (_activity), then work id. State: working (a session is open now), idle (no open assignment, or the
     shown one has not moved for STALE_HOURS), ready, or for a waiting work: waiting_on (it has open questions;
     `on` lists who they are to, in asking order), scheduled (a date and no question) or waiting (only a reason)."""
     open_works = [w for w in mine if w["status"] in OPEN and w["kind"] == "assignment"]
@@ -92,7 +120,8 @@ def work_line(mine, live_works, questions, session_end, now):
     if not pool:
         return {"work_id": None, "title": None, "state": "working" if live_works is not None else "idle",
                 "on": [], "since": None, "wake_at": None, "waiting_for": None, "overdue": False}
-    shown = max(pool, key=lambda w: (_activity(w, session_end), w["work_id"]))
+    focus = _focus({w["work_id"] for w in open_works}, sessions)
+    shown = max(pool, key=lambda w: (focus.get(w["work_id"], 0), _activity(w, session_end), w["work_id"]))
     last = _activity(shown, session_end)
     now_s = format_ts(now)
     qs = _asked_for(questions, shown) if shown["status"] == "waiting" else []
@@ -248,6 +277,7 @@ def now_view(store, now):
     open_cutoff = format_ts(now - timedelta(hours=OPEN_RUN_HOURS))
     works = _works(conn)
     session_end = _last_session_end(conn)
+    sessions = _sessions(conn)
     titles = {w["work_id"]: w["title"] for w in works}
     open_runs = {}
     for run_id, employee, started_at, work_ids in conn.execute(
@@ -327,7 +357,7 @@ def now_view(store, now):
         for q in owner_q:
             q["work_title"] = titles.get(q["work_id"])
         # plain3: the card's Work line, and one to-do per open question to a person
-        work = work_line(mine, set(live[0][2]) if live else None, mine_q, session_end, now)
+        work = work_line(mine, set(live[0][2]) if live else None, mine_q, session_end, now, sessions.get(eid, []))
         held = set()
         if work["work_id"] is not None and by_id[work["work_id"]]["status"] == "waiting":
             held = {q["question_id"] for q in _asked_for(mine_q, by_id[work["work_id"]])}
