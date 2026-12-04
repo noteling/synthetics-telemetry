@@ -292,6 +292,18 @@ class NowV2Test(ServerCase):
                              (c["employee"], order))
         healthy_below = [c["employee"] for c in cards[i + 1:] if c["health"]["level"] == "green"]
         self.assertTrue(healthy_below, order)
+        # emp-early waits (free text) since 08:00, before emp-a2a's 09:00, so the v1 order alone would put it first;
+        # emp-late is green but needs a human (its wake is overdue), so it stays above the amber row (mutants m21, m22)
+        late = work("emp-late", 1, "wl", "waiting", "08:30:00", waiting_for="the release window")
+        late["data"]["wake_at"] = DAY + "10:00:00Z"
+        self.load([seen("emp-early"), work("emp-early", 1, "we", "waiting", "08:00:00", waiting_for="Monday"),
+                   health("emp-early", 2, "11:59:00"), seen("emp-late"), late, health("emp-late", 2, "11:59:00")])
+        cards, by = view()
+        order = [c["employee"] for c in cards]
+        self.assertEqual((by["emp-early"]["row_level"], by["emp-early"]["needs_human"]), ("green", False))
+        self.assertEqual((by["emp-late"]["row_level"], by["emp-late"]["needs_human"]), ("green", True))
+        self.assertLess(order.index("emp-late"), order.index("emp-a2a"), order)
+        self.assertLess(order.index("emp-a2a"), order.index("emp-early"), order)
         # under the threshold the row is plain green again, sorted among the healthy rows
         self.setting("a2a_after_min", 240)
         cards, by = view()
