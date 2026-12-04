@@ -52,6 +52,8 @@ padding:14px 16px;box-shadow:var(--shadow)}
 .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .name{font-weight:650;font-size:1.05em;margin-right:4px}
 .reason{margin:6px 0 2px}
+.system{display:flex;align-items:center;gap:8px;margin:8px 0 0}
+.system .label{color:var(--muted);font-size:.9em}
 .todo{margin:2px 0 4px;color:var(--muted);font-size:.9em}
 .foot-links{margin:28px 0 8px;font-size:.85em}
 .foot-links a{color:var(--muted)}
@@ -287,6 +289,54 @@ def plain_health(health, as_of):
     return "Something needs a look.", "Ask its manager what is going on."
 
 
+SYSTEM = {"working": "Running", "idle": "Running", "down": "Down", "ai_failing": "AI failing", "stuck": "Stuck",
+          "unknown": "Health unknown"}
+
+
+def system_word(health):
+    """plain3 S1: one plain word for the System line; a yellow idle verdict is a pause (daily limit, paused)."""
+    if health["state"] == "idle" and health["level"] == "yellow":
+        return "Paused"
+    return SYSTEM.get(health["state"], "Health unknown")
+
+
+def _who(people, login, names):
+    return " and ".join("you" if p == login else _name(p, names) for p in people)
+
+
+def work_text(work, login, names, as_of):
+    """plain3 S2: 'Working on <assignment> — <state>' or 'Idle — ...' (views.work_line picks the assignment)."""
+    state = work["state"]
+    if work["work_id"] is None:
+        return "Working now" if state == "working" else "Idle — no open assignment"
+    if state == "idle":
+        return "Idle — no open assignment has moved for %s" % esc(_dur(_secs(as_of, work["since"]) or 0))
+    title = esc(plain(work["title"]) or "an untitled assignment")
+    if state == "working":
+        tail = "working now"
+    elif state == "ready":
+        tail = "to do"
+    elif state == "waiting_on":
+        tail = "waiting on %s" % esc(_who(work["on"], login, names))
+    elif state == "scheduled" and work["overdue"]:
+        tail = "next step was due %s" % _rel(work["wake_at"], as_of)
+    elif state == "scheduled":
+        tail = "next step %s" % _rel(work["wake_at"], as_of)
+    else:
+        reason = plain(work["waiting_for"])
+        tail = "waiting: %s" % esc(reason) if reason else "waiting"
+    return "Working on %s — %s" % (title, tail)
+
+
+def todo_text(todo, asker):
+    """plain3 S3: what to do, what it unlocks, and whether it holds up the work shown above. No question body."""
+    about = plain(todo.get("work_title"))
+    about = about if len(about.split()) >= 3 else "an assignment it did not name"
+    return "Answer %s's question %s (asked %s) — unlocks: %s — %s" % (
+        asker, ANSWER_IN, _age(todo["age_s"]), about,
+        "holds up the work above" if todo["holds_up"] else "not holding up current work")
+
+
 STATE = {"working": "Working on it now", "ready": "Has work to do", "idle": "Nothing assigned",
          "unknown": "Unclear: a session started over 2 h ago and never reported back"}
 ON = {"human": "a person", "agent": "another agent"}
@@ -299,77 +349,34 @@ def now_page(view, login, csrf, names=None):
     for c in view["employees"]:
         h = c["health"]
         who = _name(c["employee"], {c["employee"]: c["name"]} if c["name"] else names)
-        head = ['<div class="head"><span class="name">%s</span>%s' % (esc(who), _pill(h))]
-        if c["needs_human"]:
-            head.append('<span class="tag">needs a person</span>')
-        head.append("</div>")
-        lines = []
-        if h["level"] in ("red", "yellow"):  # green: the pill says it all
+        head = ['<div class="head"><span class="name">%s</span></div>' % esc(who)]
+        # plain3 S1: the System line is the health badge and one plain word, nothing about work or questions
+        lines = ['<div class="system"><span class="label">System</span> <span class="pill %s">%s %s</span></div>' % (
+            esc(h["level"]), DOT.get(h["level"], ""), esc(system_word(h)))]
+        if h["level"] in ("red", "yellow"):
             what, todo = plain_health(h, as_of)
-            lines.append('<div class="reason">%s <span class="muted">%s</span></div><p class="todo">%s</p>' % (
+            lines.append('<p class="reason">%s <span class="muted">%s</span></p><p class="todo">%s</p>' % (
                 esc(what), esc(_for(as_of, h["since"])), esc(todo)))
-        elif h["state"] == "unknown":  # grey: not a warning, but David should know what the pill means
-            lines.append('<div class="reason">%s</div><p class="todo">%s</p>' % (esc(UNKNOWN), esc(NOTHING)))
-        facts = []
-        b = c.get("blocked")
-        # one waiting statement per card, the most specific one: Blocked (the card's own assignment, what, on whom)
-        # wins over Doing's "Waiting for ..." and over an agent wait on the same assignment
-        waits = c.get("agent_waits", [])
-        folded = [q for q in waits if b and q.get("work_id") == b.get("work_id")]
-        mine = [q for q in c["owner_questions"] if login is not None and q["to"] == login]
-        if c["state"] == "waiting":
-            state = "Waiting"
-            if c["waiting_on"] and not b:
-                state += " for %s" % esc(_name(c["waiting_on"], names) if c["waiting_on"] in names else
-                                         plain(c["waiting_on"]))
-        else:
-            state = esc(STATE.get(c["state"], "Unclear"))
-        if c["since"]:
-            state += ' <span class="muted">since %s</span>' % _rel(c["since"], as_of)
-        facts.append(("Doing", state))
-        if c["current"]:
-            facts.append(("Assignment", "; ".join(esc(plain(w["title"]) or "an untitled assignment")
-                                                  for w in c["current"])))
-        if b:
-            on = ON.get(b.get("on"))
-            text = "%s, waiting for %s" % (esc(plain(b["title"]) or "An untitled assignment"),
-                                           esc(plain(b["waiting_for"]) or "something it did not say"))
-            if on:
-                text = '<span class="chip %s">on %s</span> %s' % (esc(b["on"]), on, text)
-            text += ' <span class="muted">since %s</span>' % _rel(b["since"], as_of)
-            if b["overdue"]:
-                text += ' <span class="tag">past its expected time</span>'
-            if folded:
-                text += ' <span class="tag amber">slow reply</span>'
-            others = [t for t in b.get("to", []) if t != login]
-            todo = None
-            if b["overdue"]:
-                todo = "It expected to move on by now. Ask its manager whether it is stuck."
-            elif b.get("on") == "human" and others:
-                todo = "It needs an answer from %s." % " and ".join(_name(t, names) for t in others)
-            facts.append(("Blocked", text + ('<p class="todo">%s</p>' % esc(todo) if todo else "")))
-        for q in c["owner_questions"]:
-            if q in mine:
-                continue
-            facts.append(("Question", "asked %s a question %s" % (esc(_name(q["to"], names)), esc(_age(q["age_s"])))))
-        for q in waits:
-            if q in folded:
-                continue
-            facts.append(("Agent wait", 'waiting %s for a reply from %s <span class="tag amber">slow reply</span>' % (
-                esc(_dur(q["age_s"])), esc(_name(q["to"], names)))))
-        # One line works out whether the viewer is needed: an open question to them, else "Nothing needed from you."
-        # A health warning or a past-due wait already says what to do, so it stands in for the "nothing" line.
-        if len(mine) == 1:
-            facts.append(("For you", '<p class="todo">Needs your answer (%s): %s.</p>' % (ANSWER_IN, esc(_asked(mine[0])))))
-        elif mine:
-            facts.append(("For you", '<p class="todo">%d questions need your answer (%s):</p><ul class="plain">%s</ul>' % (
-                len(mine), ANSWER_IN, "".join("<li>%s</li>" % esc(_asked(q)) for q in mine))))
-        if not mine and not lines and not (b and b["overdue"]):
-            facts.append(("For you", '<p class="todo">%s</p>' % NOTHING))
+        elif h["state"] == "unknown":
+            lines.append('<p class="reason">%s</p>' % esc(UNKNOWN))
+        work = c["work"]
+        slow = [q for q in c.get("agent_waits", []) if work["work_id"] and q.get("work_id") == work["work_id"]]
+        late = work["overdue"] and work["state"] in ("waiting_on", "waiting")
+        facts = [("Work", work_text(work, login, names, as_of) + (
+            ' <span class="tag amber">slow reply</span>' if slow else "") + (
+            ' <span class="tag">past its expected time</span>' if late else ""))]
+        # plain3 S3: one to-do per open question to the viewer; it holds up the work above only when that work
+        # waits on it. A health warning's own action line stands in for "nothing needed".
+        mine = [t for t in c["todos"] if login is not None and t["to"] == login]
+        if mine:
+            facts.append(("Your to-dos", '<ul class="plain">%s</ul>' % "".join(
+                "<li>%s</li>" % esc(todo_text(t, who)) for t in mine)))
+        elif h["level"] not in ("red", "yellow"):
+            facts.append(("Your to-dos", '<p class="todo">%s</p>' % NOTHING))
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
         foot = '<div class="foot muted">Last heard from %s</div>' % _rel(c["last_received_at"], as_of)
         cards.append('<article class="card %s">%s%s<dl class="facts">%s</dl>%s</article>' % (
-            esc(c.get("row_level", h["level"])), "".join(head), "".join(lines), body, foot))
+            esc("yellow" if slow and h["level"] in ("green", "grey") else h["level"]), "".join(head), "".join(lines), body, foot))
     body = ('<p class="muted sub">Updates every minute.</p>'
             + ('<div class="cards">%s</div>' % "".join(cards) if cards else
                '<p class="empty muted">No employees yet.</p>'))

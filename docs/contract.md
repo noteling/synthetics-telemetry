@@ -104,6 +104,15 @@ it as "Waiting for", with no chip). An agent wait leaves the health badge alone 
 `yellow` when the health is green or grey: the card turns amber and sorts above healthy rows, below red rows and rows
 that need a human.
 
+Status (plain slice 3) splits each card into System and Work. System is the health badge with one word (Running,
+Paused, Down, AI failing, Stuck, Health unknown). Work is `work` in the view: the shown assignment is a running
+session's own open assignment, else the open assignment that moved last (its `updated_at` or the end of the last
+session attributed to it), and its `state` is `working`, `ready`, `waiting_on` (`on` lists who its open questions are
+to), `scheduled` (a `wake_at` and no question), `waiting` (only a reason) or `idle` (no open assignment, or none moved
+in 24 h). `todos` has one entry per open question to a person; `holds_up` is true only when the shown assignment is
+waiting on that question. The page lists the viewer's own as "Your to-dos". The older `current`, `blocked` and
+`oldest_blocker` keys keep their meaning in the JSON.
+
 Rollout: a v1 server rejects v2 lines with `retry:false`, and a client that moves its cursor past rejected lines would
 lose them. Upgrade the server first, then switch clients to v2.
 

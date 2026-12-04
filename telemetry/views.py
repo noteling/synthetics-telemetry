@@ -15,6 +15,7 @@ from .contract import format_ts, parse_ts
 OPEN_RUN_HOURS = 2
 WINDOW_DAYS = 7
 OPEN = ("ready", "waiting")
+STALE_HOURS = 24  # plain3: an open assignment that has not moved for longer than this leaves its employee idle
 
 
 def _money(x):
@@ -48,10 +49,10 @@ def _works(conn):
     history = _history(conn)
     works = []
     for row in conn.execute(
-            "SELECT id, employee, title, status, kind, priority, waiting_for, wake_at, waiting_on "
+            "SELECT id, employee, title, status, kind, priority, waiting_for, wake_at, waiting_on, updated_at "
             "FROM works ORDER BY id"):
         work = dict(zip(("work_id", "employee", "title", "status", "kind", "priority", "waiting_for", "wake_at",
-                         "waiting_on"), row))
+                         "waiting_on", "updated_at"), row))
         rows = history.get(work["work_id"], [])
         work["status_since"] = _since(rows, work["status"])
         work["first_seen"] = min(at for _, at in rows)
@@ -64,6 +65,56 @@ def _top_open(works):
     open_works = [w for w in works if w["status"] in OPEN and w["kind"] == "assignment"]
     open_works.sort(key=lambda w: (0 if w["status"] == "ready" else 1, -(w["priority"] or 0), w["work_id"]))
     return open_works[0] if open_works else None
+
+
+def _last_session_end(conn):
+    """work_id -> ended_at of the newest finished session attributed to it."""
+    return dict(conn.execute(
+        "SELECT rw.work_id, MAX(r.ended_at) FROM run_works rw JOIN runs r ON r.id = rw.run_id GROUP BY rw.work_id"
+    ).fetchall())
+
+
+def _activity(work, session_end):
+    """When an assignment last moved: its own last update or the end of the last session that worked on it."""
+    return max(work["updated_at"] or "", session_end.get(work["work_id"]) or "")
+
+
+def work_line(mine, live_works, questions, session_end, now):
+    """plain3: the one assignment a card shows and its state (Codex rulings 12-04).
+
+    Shown: a running session's own open assignments first, else every open assignment; of those the most recently
+    active (_activity), ties by work id. State: working (a session is open now), idle (no open assignment, or the
+    shown one has not moved for STALE_HOURS), ready, or for a waiting work: waiting_on (it has open questions;
+    `on` lists who they are to, in asking order), scheduled (a date and no question) or waiting (only a reason)."""
+    open_works = [w for w in mine if w["status"] in OPEN and w["kind"] == "assignment"]
+    in_session = [w for w in open_works if live_works is not None and w["work_id"] in live_works]
+    pool = in_session or open_works
+    if not pool:
+        return {"work_id": None, "title": None, "state": "working" if live_works is not None else "idle",
+                "on": [], "since": None, "wake_at": None, "waiting_for": None, "overdue": False}
+    shown = max(pool, key=lambda w: (_activity(w, session_end), w["work_id"]))
+    last = _activity(shown, session_end)
+    now_s = format_ts(now)
+    qs = _asked_for(questions, shown) if shown["status"] == "waiting" else []
+    on = []
+    for q in qs:
+        if q["to"] not in on:
+            on.append(q["to"])
+    if live_works is not None:
+        state = "working"
+    elif last < format_ts(now - timedelta(hours=STALE_HOURS)):
+        state = "idle"
+    elif shown["status"] == "ready":
+        state = "ready"
+    elif on:
+        state = "waiting_on"
+    elif shown["wake_at"]:
+        state = "scheduled"
+    else:
+        state = "waiting"
+    return {"work_id": shown["work_id"], "title": shown["title"], "state": state, "on": on, "since": last or None,
+            "wake_at": shown["wake_at"], "waiting_for": shown["waiting_for"],
+            "overdue": shown["wake_at"] is not None and shown["wake_at"] < now_s}
 
 
 def _employees(conn):
@@ -196,6 +247,7 @@ def now_view(store, now):
             {"question_id": qid, "to": to_id, "to_kind": to_kind, "work_id": work_id, "asked_at": asked_at})
     open_cutoff = format_ts(now - timedelta(hours=OPEN_RUN_HOURS))
     works = _works(conn)
+    session_end = _last_session_end(conn)
     titles = {w["work_id"]: w["title"] for w in works}
     open_runs = {}
     for run_id, employee, started_at, work_ids in conn.execute(
@@ -253,7 +305,7 @@ def now_view(store, now):
             b = blockers[0]
             on = {q["to_kind"] for q in _asked_for(mine_q, b)}
             blocker["on"] = "human" if "human" in on else ("agent" if "employee" in on else "unclassified")
-        # Status pages: the Blocked line is only about the card's own Assignment (the works in `current`), and only
+        # JSON only since plain3 (the page uses `work` and `todos`): `blocked` is only about the card's own Assignment (the works in `current`), and only
         # when that work waits on something: a question, or a reason with no date. A dated wait is not a block.
         # oldest_blocker above keeps its JSON meaning.
         blocked = None
@@ -274,6 +326,14 @@ def now_view(store, now):
             break
         for q in owner_q:
             q["work_title"] = titles.get(q["work_id"])
+        # plain3: the card's Work line, and one to-do per open question to a person
+        work = work_line(mine, set(live[0][2]) if live else None, mine_q, session_end, now)
+        held = set()
+        if work["work_id"] is not None and by_id[work["work_id"]]["status"] == "waiting":
+            held = {q["question_id"] for q in _asked_for(mine_q, by_id[work["work_id"]])}
+        todos = [{"question_id": q["question_id"], "to": q["to"], "work_id": q["work_id"],
+                  "work_title": q["work_title"], "asked_at": q["asked_at"], "age_s": q["age_s"],
+                  "holds_up": q["question_id"] in held} for q in owner_q]
         # The session the health verdict sees: an open run that started after the last ended one (an older open
         # start whose end never arrived is not the current session).
         ended = ended_runs.get(eid, [])
@@ -292,7 +352,7 @@ def now_view(store, now):
             "employee": eid, "name": emp["name"], "state": state, "since": since, "waiting_on": waiting_on,
             "current": current, "oldest_blocker": blocker, "blocked": blocked, "owner_questions": owner_q,
             "needs_human": needs_human, "last_received_at": emp["last_received_at"],
-            "health": health, "row_level": row_level, "agent_waits": a2a})
+            "health": health, "row_level": row_level, "agent_waits": a2a, "work": work, "todos": todos})
 
     rank = {"waiting": 3, "ready": 4, "working": 5, "idle": 6, "unknown": 2}
 
