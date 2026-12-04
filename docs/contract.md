@@ -106,8 +106,9 @@ that need a human.
 
 Status (plain slice 3) splits each card into System and Work. System is the health badge with one word (Running,
 Paused, Down, AI failing, Stuck, Health unknown). Work is `work` in the view: the shown assignment is a running
-session's own open assignment, else the open assignment that moved last (its `updated_at` or the end of the last
-session attributed to it), and its `state` is `working`, `ready`, `waiting_on` (`on` lists who its open questions are
+session's own open assignment, else the one its last 6 attributed sessions focused on (each session gives its share,
+halved for every newer session, so a bookkeeping session spread over many works counts little), else the one that
+moved last (its `updated_at` or the end of the last session attributed to it), and its `state` is `working`, `ready`, `waiting_on` (`on` lists who its open questions are
 to), `scheduled` (a `wake_at` and no question), `waiting` (only a reason) or `idle` (no open assignment, or none moved
 in 24 h). `todos` has one entry per open question to a person; `holds_up` is true only when the shown assignment is
 waiting on that question. The page lists the viewer's own as "Your to-dos". The older `current`, `blocked` and
