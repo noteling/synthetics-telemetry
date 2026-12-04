@@ -35,6 +35,15 @@ class EdgeFixtureTest(ServerCase):
             waits[card["employee"]] = [q["question_id"] for q in card.pop("agent_waits")]
             if card["oldest_blocker"]:
                 ons[card["employee"]] = card["oldest_blocker"].pop("on")
+            # plain slice 2 adds `blocked` (the card's own assignment) and each owner question's work_title
+            blocked = card.pop("blocked")
+            card_titles = [q.pop("work_title") for q in card["owner_questions"]]
+            self.assertEqual(
+                (blocked and (blocked["work_id"], blocked["on"], blocked["to"], blocked["overdue"]), card_titles),
+                {"emp-a": (("w2", "human", ["owner"], True), ["Fix flake"]),
+                 "emp-b": (None, []),  # w10 waits only until its wake_at, with no question: a dated wait
+                 "emp-c": (("w20", "unclassified", [], False), []),
+                 "emp-d": (None, [])}[card["employee"]], card["employee"])
         self.assertEqual(now, self.expected["now"])
         # emp-a's w2 waits on q1 to emp-b (an employee), open 27 h: an agent wait past a2a_after_min. w2 also has
         # q2 to the owner, and a human question outranks an agent one for the blocker label.

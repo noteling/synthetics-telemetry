@@ -127,7 +127,8 @@ class PlainPagesTest(ServerCase):
         text = visible(body)
         self.assertIn("Its last 3 sessions failed: the AI service had an outage.", text)
         self.assertIn("Nothing needed from you", text)
-        self.assertIn("If that's you, answer it.", text)
+        self.assertNotIn("If that's you", text)  # slice 2 F2: the page works out whether it is you (ann is not)
+        self.assertIn("It needs an answer from David.", text)
 
     def test_u6_times_are_relative(self):
         text = visible(self.body("/"))
@@ -187,6 +188,18 @@ class PlainPagesTest(ServerCase):
         text = visible(pages.now_page(view, "ann", "c"))
         self.assertIn("Agent wait waiting 5 h for a reply from emp-run", text)
         self.assertNotIn("reply from emp-idle", text)  # the one on the blocking assignment stays folded
+
+    def test_u12_a_health_line_is_the_only_statement_for_the_viewer(self):
+        # plain slice 2: red, yellow and grey cards already say what to do (or that nothing is needed) in their
+        # health line, so they get no "For you" line; no card says "Nothing needed from you" twice
+        cards = self.cards()
+        checked = 0
+        for name, card in cards.items():
+            self.assertLessEqual(visible(card).count("Nothing needed from you"), 1, name)
+            if '<div class="reason">' in card:
+                checked += 1
+                self.assertNotIn("<dt>For you</dt>", card, name)
+        self.assertGreaterEqual(checked, 8)
 
     def test_u10_health_unknown_says_what_it_means(self):
         cards = self.cards()
