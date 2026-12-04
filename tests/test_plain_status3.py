@@ -37,6 +37,9 @@ OLDWORK = "work-1000abab1000abab1000abab1000abab"
 EARLY = "work-1000cdcd1000cdcd1000cdcd1000cdcd"
 LATEWORK = "work-2000cdcd2000cdcd2000cdcd2000cdcd"
 DOWNWORK = "work-1000efef1000efef1000efef1000efef"
+REVIVED = "work-3000abab3000abab3000abab3000abab"
+DUE = "work-1000fefe1000fefe1000fefe1000fefe"
+GX, GY, GZ, GW = ("work-%d000a1a1%d000a1a1%d000a1a1%d000a1a1" % (n, n, n, n) for n in (1, 2, 3, 4))
 
 
 def job(employee, n, work_id, title, status, at, priority=50, waiting_for=None, waiting_on=None, wake_at=None):
@@ -128,6 +131,25 @@ def fixture():
           job("emp-dee", 1, DOWNWORK, "Write the release notes", "ready", DAY + "11:00:00Z"),
           health("emp-dee", 2, "11:58:00", alive=False),
           health("emp-dee", 3, "11:59:00", alive=False)]
+    # mutant guards (run2): Max's old work had a session today, so it is not idle; Ola's dated wait is past due;
+    # Codex's old top-priority work has a slow agent wait that is not on the shown work; Dee's ready work has a
+    # question to David that therefore holds nothing up; Gus's newest session is spread over three works
+    e += [person("emp-max", "Max"),
+          job("emp-max", 1, REVIVED, "Revived old plan", "waiting", "2026-12-01T09:00:00Z", waiting_for="review"),
+          run_ended("emp-max", 2, "run-m1", "10:00:00", "10:30:00", [REVIVED]),
+          health("emp-max", 3, "11:59:00")]
+    e += [person("emp-ola", "Ola"),
+          job("emp-ola", 1, DUE, "Check the nightly build", "waiting", DAY + "08:00:00Z", waiting_for="nightly",
+              wake_at=DAY + "10:00:00Z"),
+          health("emp-ola", 2, "11:59:00")]
+    e += [asked("emp-codex", 20, "qa", "emp-lee", "employee", "06:30:00", TOP),
+          asked("emp-dee", 4, "qd", "david", "human", "11:10:00", DOWNWORK)]
+    e += [person("emp-gus", "Gus")] + [
+        job("emp-gus", i + 1, w, "Gus work number %d" % (i + 1), "waiting", DAY + "08:00:00Z", waiting_for="review")
+        for i, w in enumerate((GX, GY, GZ, GW))] + [
+        run_ended("emp-gus", 5, "run-g1", "09:00:00", "10:00:00", [GX]),
+        run_ended("emp-gus", 6, "run-g2", "10:30:00", "11:00:00", [GY, GZ, GW]),
+        health("emp-gus", 7, "11:59:00")]
     return e
 
 
@@ -249,6 +271,21 @@ class PlainStatus3Test(ServerCase):
         self.assertEqual(cards["emp-pat"]["work"]["state"], "idle")
         self.assertEqual(cards["emp-pat"]["work"]["work_id"], OLDWORK)
 
+    def test_s2_a_recent_session_keeps_an_old_work_from_idle(self):
+        self.assertEqual(self.dd(self.cards()["Max"], "Work"), "Working on Revived old plan — waiting: review")
+
+    def test_s2_a_past_due_date_says_so(self):
+        self.assertEqual(self.dd(self.cards()["Ola"], "Work"), "Working on Check the nightly build — next step was due 2 h ago")
+
+    def test_s2_a_slow_reply_on_another_work_stays_off_the_card(self):
+        self.assertEqual([q["work_id"] for q in self.now()["emp-codex"]["agent_waits"]], [TOP])
+        card = self.cards()["Codex"]
+        self.assertNotIn("slow reply", card)
+        self.assertIn('<article class="card green">', self.page("/").split('<span class="name">Codex</span>')[0][-60:])
+
+    def test_s2_a_spread_session_counts_by_its_share(self):
+        self.assertEqual(self.now()["emp-gus"]["work"]["work_id"], GX)  # 1/2 beats 1/3 from the newer, spread one
+
     # ---- S3 ---------------------------------------------------------------------------------------------------
     def test_s3_todo_line_says_what_and_what_it_unlocks(self):
         self.assertEqual(self.dd(self.cards("david")["Codex"], "Your to-dos"),
@@ -271,6 +308,9 @@ class PlainStatus3Test(ServerCase):
             " — not holding up current work",
             "Answer Codex's question in Telegram (asked 1 h ago) — unlocks: Admin portal status split"
             " — holds up the work above"])
+
+    def test_s3_a_question_on_ready_work_holds_nothing_up(self):
+        self.assertEqual([(t["work_id"], t["holds_up"]) for t in self.now()["emp-dee"]["todos"]], [(DOWNWORK, False)])
 
     def test_s3_nothing_for_another_viewer(self):
         cards = self.cards("ann")
