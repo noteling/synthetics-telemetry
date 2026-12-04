@@ -332,29 +332,29 @@ def now_page(view, login, csrf, names=None):
             if folded:
                 text += ' <span class="tag amber">slow reply</span>'
             others = [t for t in b.get("to", []) if t != login]
+            todo = None
             if b["overdue"]:
                 todo = "It expected to move on by now. Ask its manager whether it is stuck."
             elif b.get("on") == "human" and others:
-                todo = "It needs an answer from %s. %s" % (" and ".join(_name(t, names) for t in others), NOTHING)
-            elif b.get("on") == "human" and b.get("to"):
-                todo = None  # the viewer's own "Needs your answer" line says it
-            else:
-                todo = NOTHING
+                todo = "It needs an answer from %s." % " and ".join(_name(t, names) for t in others)
             facts.append(("Blocked", text + ('<p class="todo">%s</p>' % esc(todo) if todo else "")))
+        for q in c["owner_questions"]:
+            if q in mine:
+                continue
+            facts.append(("Question", "asked %s a question %s" % (esc(_name(q["to"], names)), esc(_age(q["age_s"])))))
+        for q in waits:
+            if q in folded:
+                continue
+            facts.append(("Agent wait", 'waiting %s for a reply from %s <span class="tag amber">slow reply</span>' % (
+                esc(_dur(q["age_s"])), esc(_name(q["to"], names)))))
+        # One line works out whether the viewer is needed: an open question to them, else "Nothing needed from you."
+        # A health warning or a past-due wait already says what to do, so it stands in for the "nothing" line.
         for q in mine:
             about = plain(q.get("work_title"))
             facts.append(("For you", '<p class="todo">Needs your answer: %s, open %s.</p>' % (
                 esc("about " + about if about else "a question"), esc(_dur(q["age_s"])))))
-        for q in c["owner_questions"]:
-            if q in mine:
-                continue
-            facts.append(("Question", 'asked %s a question %s<p class="todo">%s</p>' % (
-                esc(_name(q["to"], names)), esc(_age(q["age_s"])), NOTHING)))
-        for q in waits:
-            if q in folded:
-                continue
-            facts.append(("Agent wait", 'waiting %s for a reply from %s <span class="tag amber">slow reply</span>'
-                          '<p class="todo">%s</p>' % (esc(_dur(q["age_s"])), esc(_name(q["to"], names)), NOTHING)))
+        if not mine and not lines and not (b and b["overdue"]):
+            facts.append(("For you", '<p class="todo">%s</p>' % NOTHING))
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
         foot = '<div class="foot muted">Last heard from %s</div>' % _rel(c["last_received_at"], as_of)
         cards.append('<article class="card %s">%s%s<dl class="facts">%s</dl>%s</article>' % (

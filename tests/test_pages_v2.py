@@ -80,7 +80,8 @@ class PagesV2Test(ServerCase):
         self.assertNotIn("unclassified", body)
         # plain pass r0 ruling d: the agent wait on the blocking assignment folds into Blocked as a tag
         self.assertIn('waiting for answer from emp-idle <span class="muted">since', body)
-        self.assertIn('<span class="tag amber">slow reply</span><p class="todo">', body)
+        # plain slice 2: the card's one "For you" line follows instead of a todo under Blocked
+        self.assertIn('<span class="tag amber">slow reply</span></dd><dt>For you</dt>', body)
         self.assertNotIn('<dt>Agent wait</dt>', body)
         self.assertIn('<dt>Question</dt><dd>asked owner a question 4 min ago', body)
 

@@ -157,9 +157,25 @@ class PlainStatus2Test(ServerCase):
     def test_f2_quill_waiting_on_a_notice_needs_nothing(self):
         for login in ("david", "ann"):
             card = self.cards(login)["Quill"]
-            blocked = re.search(r"<dt>Blocked</dt><dd>(.*?)</dd>", card).group(1)
-            self.assertIn('<p class="todo">Nothing needed from you.</p>', blocked, login)
+            self.assertIn('<dt>For you</dt><dd><p class="todo">Nothing needed from you.</p></dd>', card, login)
             self.assertNotIn("Needs your answer", visible(card), login)
+
+    def test_f2_every_card_says_once_whether_you_are_needed(self):
+        # each card carries exactly one statement for the viewer: "Needs your answer" (one per question to them),
+        # a health warning's own action line, a past-due wait's action line, or "Nothing needed from you."
+        for login in ("david", "ann"):
+            for name, card in self.cards(login).items():
+                text = visible(card)
+                needs = text.count("Needs your answer")
+                health = len(re.findall(r'<div class="reason">', card))
+                overdue = text.count("Ask its manager whether it is stuck")
+                nothing = text.count("Nothing needed from you")
+                self.assertLessEqual(nothing, 1, (login, name, text))
+                self.assertEqual(bool(needs) + bool(health) + bool(overdue and not health) + (nothing and not health),
+                                 1, (login, name, text))
+        self.assertIn("Needs your answer", visible(self.cards("david")["Rowan"]))
+        self.assertIn('<dt>For you</dt><dd><p class="todo">Nothing needed from you.</p></dd>',
+                      self.cards("ann")["Rowan"])
 
     def test_f2_never_hedges(self):
         for login in ("david", "ann"):

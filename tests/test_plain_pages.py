@@ -128,7 +128,7 @@ class PlainPagesTest(ServerCase):
         self.assertIn("Its last 3 sessions failed: the AI service had an outage.", text)
         self.assertIn("Nothing needed from you", text)
         self.assertNotIn("If that's you", text)  # slice 2 F2: the page works out whether it is you (ann is not)
-        self.assertIn("It needs an answer from David. Nothing needed from you.", text)
+        self.assertIn("It needs an answer from David.", text)
 
     def test_u6_times_are_relative(self):
         text = visible(self.body("/"))
