@@ -6,6 +6,7 @@ esc(). The pages render the same dicts as the JSON twin (views.py), so the two n
 """
 from __future__ import annotations
 
+import re
 from html import escape
 
 from .contract import parse_ts
@@ -51,6 +52,9 @@ padding:14px 16px;box-shadow:var(--shadow)}
 .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .name{font-weight:650;font-size:1.05em;margin-right:4px}
 .reason{margin:6px 0 2px}
+.todo{margin:2px 0 4px;color:var(--muted);font-size:.9em}
+.foot-links{margin:28px 0 8px;font-size:.85em}
+.foot-links a{color:var(--muted)}
 .pill,.tag,.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 10px;
 font-size:.8em;font-weight:600;white-space:nowrap}
 .pill.red,.tag{background:var(--red-bg);color:var(--red)}
@@ -86,46 +90,114 @@ input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent)
 PILL = {"down": "Down", "ai_failing": "AI failing", "stuck": "Stuck", "working": "Working", "idle": "Idle",
         "unknown": "Health unknown"}
 DOT = {"red": "\U0001f534", "yellow": "\U0001f7e1", "green": "\U0001f7e2", "grey": "⚪"}
+NOTHING = "Nothing needed from you."
 
 
 def esc(value):
     return escape("" if value is None else str(value), quote=True)
 
 
+# ---- plain language (David, 12-04): no IDs, hashes, seqs, raw enums or raw timestamps in visible text ----------
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_ISO = re.compile(r"\b(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?Z?")
+_SCRUB = (
+    re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"),  # UUID
+    re.compile(r"\b[a-z]+-[0-9a-f]{8,}\b"),                                         # work-/run-/question-/... IDs
+    re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b"),               # commit and file hashes
+    re.compile(r"\bseqs? \d+(?:\s*-\s*\d+)?", re.I),                                 # audit sequence numbers
+)
+
+
+def _human_ts(m):
+    return "%d %s %s:%s UTC" % (int(m.group(3)), _MONTHS[int(m.group(2)) - 1], m.group(4), m.group(5))
+
+
+def plain(text):
+    """Free text written by agents (titles, waiting-for) with IDs, hashes and seqs removed, timestamps readable."""
+    if not text:
+        return ""
+    text = _ISO.sub(_human_ts, str(text))
+    before = text
+    for pattern in _SCRUB:
+        text = pattern.sub("", text)
+    if text != before:  # "run the kit on <hash>" -> "run the kit", not "run the kit on"
+        text = re.sub(r"\s(?:on|at|in|for|of|to|from)\s*(?=[,;)]|$)", "", text)
+    for _ in range(3):  # what removal leaves behind: "( , )", "(,", doubled separators
+        text = re.sub(r"\(\s*[,;/]*\s*\)", "", text)
+        text = re.sub(r"\(\s*[,;]\s*", "(", text)
+        text = re.sub(r"\s*[,;]\s*\)", ")", text)
+        text = re.sub(r"\s*,\s*,", ",", text)
+    text = " ".join(text.split())
+    text = re.sub(r"\s+([,;:)]|\.(?=\s|$))", r"\1", text)
+    text = re.sub(r"\(\s+", "(", text)
+    if text.startswith("(") and text.endswith(")") and text.count("(") == 1:
+        text = text[1:-1]
+    return text.strip(" ,;:-·")
+
+
+def _name(who, names):
+    """A person or agent as people know them; an unnamed ID becomes 'someone', a plain login stays as written."""
+    if not who:
+        return "someone"
+    if who in names:
+        return names[who]
+    return plain(who) or "someone"
+
+
+def _dur(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "under a minute"
+    if seconds < 3600:
+        return "%d min" % (seconds // 60)
+    if seconds < 172800:
+        return "%d h" % (seconds // 3600)
+    return "%d days" % (seconds // 86400)
+
+
 def _age(seconds):
     if seconds is None:
         return ""
-    seconds = int(seconds)
-    if seconds < 3600:
-        return "%dm" % (seconds // 60)
-    if seconds < 172800:
-        return "%dh" % (seconds // 3600)
-    return "%dd" % (seconds // 86400)
+    return "just now" if int(seconds) < 60 else "%s ago" % _dur(seconds)
 
 
 def _usd(x):
     return "" if x is None else "$%.2f" % x
 
 
+def _secs(as_of, ts):
+    try:
+        return (parse_ts(as_of) - parse_ts(ts)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+
+
+def _rel(ts, as_of):
+    """'2 h ago' / 'in 20 min' as text; the exact time stays only in the hover title."""
+    if not ts or not as_of:
+        return ""
+    s = _secs(as_of, ts)
+    if s is None:
+        return ""
+    text = ("in %s" % _dur(-s)) if s < -59 else _age(s)
+    return '<time datetime="%s" title="%s">%s</time>' % (esc(ts), esc(ts), esc(text))
+
+
 def _when(ts):
-    """2026-12-03T11:57:00.000000Z -> 2026-12-03 11:57Z (the full value stays in the title attribute)."""
+    """Diagnostics only (operators): 2026-12-03T11:57:00.000000Z -> 2026-12-03 11:57Z."""
     if not ts:
         return ""
     return '<time datetime="%s" title="%s">%s %sZ</time>' % (esc(ts), esc(ts), esc(ts[:10]), esc(ts[11:16]))
 
 
 def _for(as_of, since):
-    """'for 3m' from the view's as_of; '' when either is missing."""
-    if not since or not as_of:
-        return ""
-    try:
-        seconds = (parse_ts(as_of) - parse_ts(since)).total_seconds()
-    except ValueError:
-        return ""
-    return "for %s" % _age(max(0, seconds))
+    """'for 3 min' from the view's as_of; '' when either is missing."""
+    s = _secs(as_of, since) if since and as_of else None
+    return "" if s is None else "for %s" % _dur(s)
 
 
-NAV = (("/", "Now"), ("/assignments", "Assignments"), ("/diagnostics", "Diagnostics"))
+NAV = (("/", "Status"), ("/assignments", "Assignments"))
+FOOTER = '<footer class="foot-links"><a href="/diagnostics">Operator diagnostics</a></footer>'
 
 
 def page(title, body, login=None, csrf=None, refresh=None, active=None):
@@ -136,7 +208,7 @@ def page(title, body, login=None, csrf=None, refresh=None, active=None):
     if refresh:
         head.append('<meta http-equiv="refresh" content="%d">' % int(refresh))
     head.append("</head><body>")
-    top = ""
+    top = foot = ""
     if login is not None:
         links = "".join('<a href="%s"%s>%s</a>' % (href, ' class="on" aria-current="page"' if href == active else "",
                                                    name) for href, name in NAV)
@@ -144,114 +216,202 @@ def page(title, body, login=None, csrf=None, refresh=None, active=None):
                '<nav>%s</nav><div class="who"><span>%s</span><form class="inline" method="post" action="/logout">'
                '<input type="hidden" name="csrf" value="%s"><button>Log out</button></form></div></div></header>'
                % (links, esc(login), esc(csrf)))
-    return "".join(head) + top + "<main><h1>%s</h1>" % esc(title) + body + "</main></body></html>"
+        foot = FOOTER
+    return "".join(head) + top + "<main><h1>%s</h1>" % esc(title) + body + foot + "</main></body></html>"
 
 
 def _pill(health):
     return '<span class="pill %s">%s %s</span>' % (
-        esc(health["level"]), DOT.get(health["level"], ""), esc(PILL.get(health["state"], health["state"])))
+        esc(health["level"]), DOT.get(health["level"], ""), esc(PILL.get(health["state"], "Health unknown")))
 
 
-ON = {"human": "waiting on a human", "agent": "waiting on an agent"}
+# what a failed session's cause means, and what (if anything) to do about it
+FAILURE = {
+    "provider_quota": ("the AI service's usage limit was reached", "It resumes when the limit resets. " + NOTHING),
+    "provider_outage": ("the AI service had an outage", "It keeps retrying. " + NOTHING),
+    "provider_auth": ("the AI service refused its sign-in", "Someone needs to sign it in to the AI service again."),
+    "timeout": ("the sessions ran out of time", NOTHING + " Tell its manager if this keeps happening."),
+}
+PAUSE_KIND = {"quota": "its usage limit was reached", "outage": "the AI service is down",
+              "auth": "its sign-in to the AI service failed", "slept": "its computer was asleep"}
 
 
-def now_page(view, login, csrf):
+def plain_health(health, as_of):
+    """(what it means, what to do) for a red or yellow verdict; the JSON keeps the exact reason."""
+    state, reason = health["state"], health.get("reason") or ""
+    paused = (health.get("detail") or {}).get("paused") or {}
+    until = paused.get("until")
+    later = ""
+    if until and as_of and (_secs(as_of, until) or 0) < 0:
+        later = " in %s" % _dur(-_secs(as_of, until))
+    if state == "down" and "not running" in reason:
+        return "Not running, so it cannot pick up any work.", "Restart it on its computer, or ask its manager to."
+    if state == "down":
+        return ("It has stopped reporting. Its computer may be asleep, offline or switched off.",
+                "If it should be working, check that its computer is on and online.")
+    if state == "ai_failing":
+        m = re.search(r"last (\d+) sessions failed \((\w+)\)", reason)
+        if m:
+            what, todo = FAILURE.get(m.group(2), ("the AI service failed", NOTHING))
+            return "Its last %s sessions failed: %s." % (m.group(1), what), todo
+        if "repeated failures" in reason:
+            return "It stopped itself after repeated failures.", "It needs someone to look at it and restart it."
+        if paused.get("kind") == "auth":
+            return ("Paused: its sign-in to the AI service failed.",
+                    "Someone needs to sign it in to the AI service again.")
+        why = PAUSE_KIND.get(paused.get("kind") or "", "the AI service is unavailable")
+        return "Paused because %s; it will retry%s." % (why, later), NOTHING
+    if state == "stuck" and "session" in reason:
+        return ("One session has been running much longer than usual.",
+                "Nothing needed yet. If it lasts, ask its manager to check on it.")
+    if state == "stuck":
+        n = (health.get("detail") or {}).get("inbox_pending") or 0
+        return ("%s waiting and not picked up." % ("1 message is" if n == 1 else "%d messages are" % n),
+                "Check that it is still running on its computer.")
+    if state == "idle" and (paused.get("reason") == "daily_limit" or "daily limit" in reason):
+        return "Paused: it reached its daily usage limit. It resumes%s." % (later or " tomorrow"), NOTHING
+    if state == "idle":
+        return "Paused%s." % ((", resumes" + later) if later else ""), NOTHING
+    return "Something needs a look.", "Ask its manager what is going on."
+
+
+STATE = {"working": "Working on it now", "ready": "Has work to do", "idle": "Nothing assigned",
+         "unknown": "Unclear: a session started over 2 h ago and never reported back"}
+ON = {"human": "a person", "agent": "another agent"}
+
+
+def now_page(view, login, csrf, names=None):
+    names = names or {}
     as_of = view["as_of"]
     cards = []
     for c in view["employees"]:
         h = c["health"]
-        head = ['<div class="head"><span class="name">%s</span>%s' % (esc(c["name"] or c["employee"]), _pill(h))]
+        who = _name(c["employee"], {c["employee"]: c["name"]} if c["name"] else names)
+        head = ['<div class="head"><span class="name">%s</span>%s' % (esc(who), _pill(h))]
         if c["needs_human"]:
-            head.append('<span class="tag">needs a human</span>')
+            head.append('<span class="tag">needs a person</span>')
         head.append("</div>")
         lines = []
         if h["level"] in ("red", "yellow"):  # green and grey: the pill says it all
-            lines.append('<div class="reason">%s <span class="muted">%s</span></div>' % (
-                esc(h["reason"]), esc(_for(as_of, h["since"]))))
+            what, todo = plain_health(h, as_of)
+            lines.append('<div class="reason">%s <span class="muted">%s</span></div><p class="todo">%s</p>' % (
+                esc(what), esc(_for(as_of, h["since"])), esc(todo)))
         facts = []
-        state = esc(c["state"])
-        if c["state"] == "waiting" and c["waiting_on"]:
-            state += " on %s" % esc(c["waiting_on"])
+        if c["state"] == "waiting":
+            state = "Waiting"
+            if c["waiting_on"]:
+                state += " for %s" % esc(_name(c["waiting_on"], names) if c["waiting_on"] in names else
+                                         plain(c["waiting_on"]))
+        else:
+            state = esc(STATE.get(c["state"], "Unclear"))
         if c["since"]:
-            state += ' <span class="muted">since %s · %s</span>' % (_when(c["since"]), esc(_for(as_of, c["since"])))
-        facts.append(("State", state))
+            state += ' <span class="muted">since %s</span>' % _rel(c["since"], as_of)
+        facts.append(("Doing", state))
         if c["current"]:
-            facts.append(("Work", "; ".join(esc(w["title"] or w["work_id"]) for w in c["current"])))
+            facts.append(("Assignment", "; ".join(esc(plain(w["title"]) or "an untitled assignment")
+                                                  for w in c["current"])))
         b = c["oldest_blocker"]
-        if b and (b.get("on") or "unclassified") not in ON:
-            # a free-text waiting_for with no question behind it: plain words, no chip (JSON keeps on=unclassified)
-            facts.append(("Waiting for", '%s · %s <span class="muted">since %s · %s</span>%s' % (
-                esc(b["waiting_for"] or "?"), esc(b["title"]), _when(b["since"]), esc(_for(as_of, b["since"])),
-                ' <span class="tag">overdue</span>' if b["overdue"] else "")))
-        elif b:
-            on = b["on"]
-            facts.append(("Blocker", '<span class="chip %s">%s</span> %s, waiting for %s <span class="muted">since '
-                          '%s · %s</span>%s' % (
-                              esc(on), esc(ON.get(on, on)), esc(b["title"]), esc(b["waiting_for"] or "?"),
-                              _when(b["since"]), esc(_for(as_of, b["since"])),
-                              ' <span class="tag">overdue</span>' if b["overdue"] else "")))
+        if b:
+            on = ON.get(b.get("on"))
+            text = "%s, waiting for %s" % (esc(plain(b["title"]) or "An untitled assignment"),
+                                           esc(plain(b["waiting_for"]) or "something it did not say"))
+            if on:
+                text = '<span class="chip %s">on %s</span> %s' % (esc(b["on"]), on, text)
+            text += ' <span class="muted">since %s</span>' % _rel(b["since"], as_of)
+            if b["overdue"]:
+                text += ' <span class="tag">past its expected time</span>'
+            todo = {"human": "A person has to answer before it can go on.", "agent": NOTHING}.get(
+                b.get("on"), NOTHING + " Unless the waiting reason names you.")
+            if b["overdue"]:
+                todo = "It expected to move on by now. Ask its manager whether it is stuck."
+            facts.append(("Blocked", text + '<p class="todo">%s</p>' % esc(todo)))
         for q in c["owner_questions"]:
-            facts.append(("Question", "to %s, open %s" % (esc(q["to"]), esc(_age(q["age_s"])))))
+            facts.append(("Question", 'asked %s a question %s<p class="todo">If that\'s you, answer it.</p>' % (
+                esc(_name(q["to"], names)), esc(_age(q["age_s"])))))
         for q in c.get("agent_waits", []):
-            facts.append(("Agent wait", '<span class="tag amber">%s</span> on %s' % (
-                esc(_age(q["age_s"])), esc(q["to"]))))
+            facts.append(("Agent wait", 'waiting %s for a reply from %s <span class="tag amber">slow reply</span>'
+                          '<p class="todo">%s</p>' % (esc(_dur(q["age_s"])), esc(_name(q["to"], names)), NOTHING)))
         body = "".join("<dt>%s</dt><dd>%s</dd>" % (k, v) for k, v in facts)
-        foot = '<div class="foot muted">last report %s</div>' % _when(c["last_received_at"])
+        foot = '<div class="foot muted">Last heard from %s</div>' % _rel(c["last_received_at"], as_of)
         cards.append('<article class="card %s">%s%s<dl class="facts">%s</dl>%s</article>' % (
             esc(c.get("row_level", h["level"])), "".join(head), "".join(lines), body, foot))
-    body = ('<p class="muted sub">as of %s · refreshes every minute</p>' % _when(as_of)
+    body = ('<p class="muted sub">Updates every minute.</p>'
             + ('<div class="cards">%s</div>' % "".join(cards) if cards else
                '<p class="empty muted">No employees yet.</p>'))
-    return page("Now", body, login, csrf, refresh=60, active="/")
+    return page("Status", body, login, csrf, refresh=60, active="/")
 
 
-def assignments_page(view, login, csrf):
+STATUS = {"ready": "To do", "waiting": "Waiting", "done": "Done", "cancelled": "Cancelled"}
+LEVEL = {"verified": "confirmed by someone else", "observed": "checked", "attempted": "tried, not confirmed",
+         "override": "accepted without proof"}
+
+
+def _link_text(ref):
+    m = re.match(r"https://github\.com/[^/]+/[^/]+/(pull|issues|commit)/(\w+)", ref)
+    if m:
+        return {"pull": "Pull request %s", "issues": "Issue %s"}.get(m.group(1), "Commit") % m.group(2) \
+            if m.group(1) != "commit" else "Commit"
+    m = re.match(r"https://([^/]+)", ref)
+    return "Link on %s" % m.group(1) if m else "Link"
+
+
+def assignments_page(view, login, csrf, names=None):
+    names = names or {}
+    as_of = view["as_of"]
+    s = view["settings"]
     rows = []
     for r in view["assignments"]:
-        flags = []
+        notes = []
         if r["flags"]["open_and_burning"]:
-            flags.append('<span class="tag">open and burning</span>')
+            notes.append('<span class="tag">still spending</span><p class="todo">Open for over %s h and still '
+                         'spending (at least $%s in that time). Worth asking whether it is stuck.</p>'
+                         % (esc(s.get("burn_hours")), esc(s.get("burn_usd"))))
         dwe = r["flags"]["done_without_evidence"]
         if dwe == "missing":
-            flags.append('<span class="tag">done without evidence</span>')
+            notes.append('<span class="tag">no proof</span><p class="todo">Marked done with no proof attached. '
+                         'Check it before relying on it.</p>')
         elif dwe == "override":
-            flags.append('<span class="tag amber">override</span>')
-        outcome = []
+            notes.append('<span class="tag amber">accepted without proof</span><p class="todo">Marked done by an '
+                         'explicit exception. %s</p>' % NOTHING)
+        outcome, hidden = [], 0
         for item in r["evidence"]:
             if item["link"]:
-                outcome.append('<a href="%s" rel="noreferrer">%s</a>' % (esc(item["ref"]), esc(item["level"])))
+                outcome.append('<a href="%s" rel="noreferrer">%s</a> <span class="muted">%s</span>' % (
+                    esc(item["ref"]), esc(_link_text(item["ref"])), esc(LEVEL.get(item["level"], ""))))
             else:
-                outcome.append("%s %s" % (esc(item["level"]), esc(item["ref"])))
+                hidden += 1
+        if hidden:
+            outcome.append('<span class="muted">Proof recorded%s</span>' % (" (%d items)" % hidden if hidden > 1 else ""))
         cost = _usd(r["cost_usd"])
         if r["unknown_cost_sessions"]:
-            cost += ' <span class="muted">+%d unknown</span>' % r["unknown_cost_sessions"]
-        rows.append('<tr><td>%s</td><td>%s %s</td><td class="num">%s</td><td><span class="chip">%s</span><br>'
-                    '<span class="muted">since %s</span></td><td class="wide num">%s</td><td class="num">%s</td>'
-                    '<td class="num">%d</td><td class="wide">%s</td></tr>' % (
-                        esc(r["employee"]), esc(r["title"]), " ".join(flags), esc(r["priority"]), esc(r["status"]),
-                        _when(r["status_since"]), esc(_age(r["age_s"])), cost, r["sessions"],
-                        "; ".join(outcome)))
-    table = ('<div class="table"><table><thead><tr><th>Employee</th><th>Assignment</th><th class="num">Prio</th>'
-             '<th>Status</th><th class="wide num">Age</th><th class="num">Cost to date</th><th class="num">Sessions</th>'
-             '<th class="wide">Outcome</th></tr></thead><tbody>%s</tbody></table></div>' % "".join(rows))
+            n = r["unknown_cost_sessions"]
+            cost += ' <span class="muted">plus %d session%s of unknown cost</span>' % (n, "" if n == 1 else "s")
+        rows.append('<tr><td>%s</td><td>%s%s</td><td><span class="chip">%s</span><br><span class="muted">since %s'
+                    '</span></td><td class="wide num">%s</td><td class="num">%s</td><td class="wide">%s</td></tr>' % (
+                        esc(_name(r["employee"], names)), esc(plain(r["title"]) or "An untitled assignment"),
+                        "".join(notes), esc(STATUS.get(r["status"], "Unclear")), _rel(r["status_since"], as_of),
+                        esc(_age(r["age_s"])), cost, "; ".join(outcome)))
+    table = ('<div class="table"><table><thead><tr><th>Employee</th><th>Assignment</th><th>Status</th>'
+             '<th class="wide num">Started</th><th class="num">Cost so far</th><th class="wide">Result</th></tr>'
+             '</thead><tbody>%s</tbody></table></div>' % "".join(rows))
     emps = "".join('<tr><td>%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
-                   '<td class="num">%d</td><td class="num">%d</td><td class="num">%s</td></tr>' % (
-                       esc(e["employee"]), esc(_usd(e["total_usd"])), esc(_usd(e["attributed_usd"])),
-                       esc(_usd(e["unattributed_usd"])), e["unknown_cost_sessions"], e["done"],
-                       esc(_usd(e["cost_per_done_usd"]))) for e in view["employees"])
-    per_emp = ('<h2>Last %d days</h2><div class="table"><table><thead><tr><th>Employee</th><th class="num">Total</th>'
-               '<th class="num">Attributed</th><th class="num">Unattributed</th><th class="num">Cost unknown</th>'
-               '<th class="num">Done</th><th class="num">Cost per done</th></tr></thead><tbody>%s</tbody></table></div>'
-               % (view["window_days"], emps))
-    upkeep = "".join("<li>%s: %d routines, %s, %d sessions</li>" % (
-        esc(u["employee"]), u["works"], esc(_usd(u["cost_usd"])), u["sessions"]) for u in view["upkeep"])
-    body = ('<p class="muted sub">as of %s · costs in %s</p>' % (_when(view["as_of"]),
-                                                                esc(view["settings"]["cost_label"]))
-            + table + per_emp + ('<h2>Upkeep</h2><ul class="plain">%s</ul>' % upkeep if upkeep else ""))
+                   '<td class="num">%d</td><td class="num">%s</td></tr>' % (
+                       esc(_name(e["employee"], names)), esc(_usd(e["total_usd"])), esc(_usd(e["unattributed_usd"])),
+                       e["unknown_cost_sessions"] or "", e["done"], esc(_usd(e["cost_per_done_usd"])))
+                   for e in view["employees"])
+    per_emp = ('<h2>Last %d days</h2><div class="table"><table><thead><tr><th>Employee</th><th class="num">Spent</th>'
+               '<th class="num">Not tied to an assignment</th><th class="num">Unknown-cost sessions</th>'
+               '<th class="num">Finished</th><th class="num">Average per finished assignment</th></tr></thead>'
+               '<tbody>%s</tbody></table></div>' % (view["window_days"], emps))
+    upkeep = "".join("<li>%s: %s on %d regular check-in%s</li>" % (
+        esc(_name(u["employee"], names)), esc(_usd(u["cost_usd"])), u["works"], "" if u["works"] == 1 else "s")
+        for u in view["upkeep"])
+    body = ('<p class="muted sub">Costs are in %s.</p>' % esc(s["cost_label"])
+            + table + per_emp + ('<h2>Regular check-ins</h2><ul class="plain">%s</ul>' % upkeep if upkeep else ""))
     return page("Assignments", body, login, csrf, active="/assignments")
 
 
-def diagnostics_page(view, login, csrf):
+def diagnostics_page(view, login, csrf, names=None):
     rows = "".join('<tr><td>%s</td><td class="num">%d</td><td class="num">%s</td><td>%s</td><td>%s</td>'
                    '<td class="num">%d</td><td class="num">%d</td></tr>' % (
                        esc(s["source"]), s["events"], esc(s["last_seq"]), _when(s["last_received_at"]),

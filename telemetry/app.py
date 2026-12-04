@@ -128,7 +128,8 @@ def _viewer_page(render, view):
     def handler(app, scope, environ):
         if scope.token["must_change"]:
             return redirect("/password")
-        return Html(render(view(scope.store, app.clock()), scope.token["login"], scope.token["csrf"]))
+        return Html(render(view(scope.store, app.clock()), scope.token["login"], scope.token["csrf"],
+                           names=views.display_names(scope.store)))
     return handler
 
 
