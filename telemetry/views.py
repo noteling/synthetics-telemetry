@@ -31,8 +31,11 @@ PROOF_WORDS = {"answer": "a reply in the team's messages", "file": "a file kept 
 OVERRIDE_WORDS = "accepted without proof"
 
 
+GITHUB_REF = re.compile(r"https://github\.com/[^/]+/[^/]+/(pull|issues|commit)/(\w+)")
+
+
 def link_text(ref):
-    m = re.match(r"https://github\.com/[^/]+/[^/]+/(pull|issues|commit)/(\w+)", ref)
+    m = GITHUB_REF.match(ref)
     if m:
         return {"pull": "Pull request %s", "issues": "Issue %s"}.get(m.group(1), "Commit") % m.group(2) \
             if m.group(1) != "commit" else "Commit"
@@ -52,7 +55,9 @@ def delivered(items):
             entry = {"text": OVERRIDE_WORDS, "href": None}
         else:
             entry = {"text": PROOF_WORDS.get(item.get("kind"), PROOF_WORDS["other"]), "href": None}
-        key = (entry["text"], entry["href"])
+        # R12: one issue or PR cited twice (a comment anchor, a trailing slash) is one item
+        m = GITHUB_REF.match(entry["href"]) if entry["href"] else None
+        key = (entry["text"], m.group(0) if m else entry["href"])
         if key in seen:
             continue
         seen.add(key)

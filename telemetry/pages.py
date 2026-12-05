@@ -399,13 +399,18 @@ def _n(count, word):
     return "%d %s%s" % (count, word, "" if count == 1 else "s")
 
 
+DELIVERED_MAX = 5  # R12: a long list shows the first ones and "and N more"
+
+
 def _delivered(items):
     parts = []
-    for d in items:
+    for d in items[:DELIVERED_MAX]:
         if d["href"]:
             parts.append('<a href="%s" rel="noreferrer">%s</a>' % (esc(d["href"]), esc(d["text"])))
         else:
             parts.append(esc(d["text"]))
+    if len(items) > DELIVERED_MAX:
+        parts.append("and %d more" % (len(items) - DELIVERED_MAX))
     return ", ".join(parts)
 
 
@@ -426,6 +431,7 @@ def assignments_page(view, login, csrf, names=None):
     s = view["settings"]
     days = view["window_days"]
     open_rows, finished = [], []
+    unspent = 0
     for r in view["assignments"]:
         who = esc(_name(r["employee"], names))
         title = esc(plain(r["title"]) or "An untitled assignment")
@@ -434,8 +440,10 @@ def assignments_page(view, login, csrf, names=None):
             if age is None or age > days * 86400:
                 continue
             if r["status"] == "done":
-                line = "Done %s, took %s, %s." % (_rel(r["status_since"], as_of), _n(r["sessions"], "session"),
-                                                  about_usd(r["cost_usd"]))
+                line = "Done %s" % _rel(r["status_since"], as_of)
+                if r["sessions"]:
+                    line += ", took %s, %s" % (_n(r["sessions"], "session"), about_usd(r["cost_usd"]))
+                line += "."
                 got = r.get("delivered") or []
                 if got:
                     line += " Delivered: %s." % _delivered(got)
@@ -444,9 +452,16 @@ def assignments_page(view, login, csrf, names=None):
             finished.append((r["status_since"], '<li><strong>%s</strong> <span class="muted">%s</span><br>%s%s</li>'
                              % (title, who, line, _proof_notes(r))))
             continue
-        line = "Open %s, %s so far" % (_dur(r["age_s"] or 0), about_usd(r["cost_usd"]))
-        if r["unknown_cost_sessions"]:
-            line += ", plus %s of unknown cost" % _n(r["unknown_cost_sessions"], "session")
+        if not r["cost_usd"] and not r["unknown_cost_sessions"]:
+            unspent += 1  # R13: nothing used is not "spent"; counted in one line
+            continue
+        if r["cost_usd"]:
+            line = "Open %s, %s so far" % (_dur(r["age_s"] or 0), about_usd(r["cost_usd"]))
+            if r["unknown_cost_sessions"]:
+                line += ", plus %s of unknown cost" % _n(r["unknown_cost_sessions"], "session")
+        else:
+            line = "Open %s, %s of unknown cost so far" % (_dur(r["age_s"] or 0),
+                                                         _n(r["unknown_cost_sessions"], "session"))
         line += "."
         if r["flags"]["open_and_burning"]:
             # F1: a plain fact, no question to the reader
@@ -478,7 +493,10 @@ def assignments_page(view, login, csrf, names=None):
     open_rows.sort()
     body += '<h2>Spent without a result yet</h2>' + (
         '<ul class="plain">%s</ul>' % "".join(r[2] for r in open_rows) if open_rows
-        else '<p class="empty muted">Nothing open.</p>')
+        else '<p class="empty muted">Nothing open.</p>' if not unspent else "")
+    if unspent:
+        body += '<p class="muted">%d more open assignment%s used nothing yet.</p>' % (
+            unspent, " has" if unspent == 1 else "s have")
     finished.sort(key=lambda f: f[0], reverse=True)
     body += '<h2>Finished (last %d days)</h2>' % days + (
         '<ul class="plain">%s</ul>' % "".join(f[1] for f in finished) if finished
