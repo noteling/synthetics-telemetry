@@ -135,15 +135,17 @@ class PlainPagesTest(ServerCase):
         self.assertRegex(text, r"\b\d+ h ago\b")
         self.assertIn("Updates every minute", text)
 
-    def test_u7_costs_are_dollars_with_two_decimals_and_agent_only_columns_are_gone(self):
+    def test_u7_costs_are_whole_dollars_and_agent_only_columns_are_gone(self):
+        # ROI S1 (Codex Q2, Q5): whole dollars after "about" on the page; no raw proof, a link reads as itself
         body = self.body("/assignments")
         text = visible(body)
-        for amount in re.findall(r"\$[\d.]+", text):
-            self.assertRegex(amount, r"^\$\d+\.\d\d$")
-        for gone in ("Prio", "Sessions", "Attributed", "Unattributed", "verified", "observed", "Upkeep"):
+        for amount in re.findall(r"\$\d[\d,]*(?:\.\d+)?", text):
+            self.assertRegex(amount, r"^\$\d+$")
+        for gone in ("Prio", "Sessions", "Attributed", "Unattributed", "verified", "observed", "Upkeep",
+                     "Proof recorded"):
             self.assertNotIn(gone, text)
         self.assertIn('>Pull request 192</a>', body)
-        self.assertIn("Proof recorded", text)
+        self.assertIn("a file kept on this Mac", text)
 
     def test_u8_scrub_drops_ids_and_keeps_words(self):
         cases = {
@@ -213,17 +215,19 @@ class PlainPagesTest(ServerCase):
             self.assertIn('<dt>Your to-dos</dt><dd><p class="todo">Nothing needed from you.</p></dd>', card)
         self.assertNotIn("older version", cards["emp-idle"])
 
-    def test_u11_still_spending_note_shows_dollars_with_two_decimals(self):
-        row = {"employee": VESPER, "title": "Long one", "status": "waiting", "status_since": DAY + "09:00:00Z",
-               "age_s": 3600, "cost_usd": 12.5, "unknown_cost_sessions": 0, "evidence": [],
+    def test_u11_still_spending_line_is_a_plain_fact_in_whole_dollars(self):
+        # ROI S1 F1 (Codex 12-05): no "Worth asking" question; the recent dollars are a plain fact
+        row = {"work_id": WORK, "employee": VESPER, "title": "Long one", "status": "waiting",
+               "status_since": DAY + "09:00:00Z", "age_s": 3600, "cost_usd": 12.5, "recent_usd": 11.2,
+               "sessions": 3, "unknown_cost_sessions": 0, "evidence": [], "delivered": [],
                "flags": {"open_and_burning": True, "done_without_evidence": None}}
         view = {"as_of": DAY + "12:00:00Z", "assignments": [row], "employees": [], "window_days": 7, "upkeep": [],
                 "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"}}
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"}))
-        self.assertIn("(at least $10.00 in that time)", text)
-        for amount in re.findall(r"\$[\d.]+", text):
-            self.assertRegex(amount, r"^\$\d+\.\d\d$")
-
+        self.assertIn("Open 1 h, about $13 so far. About $11 of it in the last 24 h.", text.replace(" .", "."))
+        self.assertNotIn("Worth", text)
+        for amount in re.findall(r"\$\d[\d,]*(?:\.\d+)?", text):
+            self.assertRegex(amount, r"^\$\d+$")
 
 if __name__ == "__main__":
     unittest.main()

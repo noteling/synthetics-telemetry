@@ -10,7 +10,7 @@ R5  JSON adds `delivered` per assignment: [{text, href}] with links first, dedup
 R6  "Spent without a result yet": open assignments by cost, "Open 2 days, about $19 so far." F1: no question
     ("Worth ...") anywhere; a still-spending one adds a plain fact, the recent dollars.
 R7  Cancelled with cost: "Dropped after about $X".
-R8  Upkeep: one line per employee "Regular check-ins: about $2 (7%)" of the window total; JSON upkeep rows add
+R8  Upkeep: the top line adds "Of that, regular check-ins took about $2 (7%)." of the window total; JSON upkeep rows add
     window_cost_usd.
 R9  No IDs, hashes or raw timestamps in visible text; F2: no "Most of it went to" line.
 R10 A done assignment with no proof keeps its "check it" line.
@@ -96,7 +96,8 @@ class ResultsPageTest(ServerCase):
         return resp.body.decode("utf-8")
 
     def text(self):
-        return visible(self.body())
+        # visible() joins text nodes with a space: "Pull request 192 , a file" reads "Pull request 192, a file"
+        return visible(self.body()).replace(" ,", ",").replace(" .", ".")
 
     def view(self):
         return self.get_json(self.t["read"], "/v1/assignments.json")
@@ -109,7 +110,7 @@ class ResultsPageTest(ServerCase):
         text = self.text()
         self.assertIn(heading, text)
         part = text.split(heading, 1)[1]
-        return re.split(r"Spent without a result yet|Finished \(last|Regular check-ins", part)[0]
+        return re.split(r"Spent without a result yet|Finished \(last", part)[0]
 
     # R1
     def test_r1_page_is_results_at_the_same_url(self):
@@ -134,7 +135,7 @@ class ResultsPageTest(ServerCase):
     # R3
     def test_r3_whole_dollars_on_the_page_exact_in_json(self):
         text = self.text()
-        for amount in re.findall(r"\$[\d.,]+", text):
+        for amount in re.findall(r"\$\d[\d,]*(?:\.\d+)?", text):
             self.assertRegex(amount, r"^\$\d+$", amount)
         self.assertNotRegex(text, r"\$\d+\.\d")
         rows = self.rows()
@@ -212,7 +213,7 @@ class ResultsPageTest(ServerCase):
 
     # R8
     def test_r8_upkeep_line_and_json(self):
-        self.assertIn("Regular check-ins: Vesper about $2 (7%)", self.text())
+        self.assertIn("Of that, regular check-ins took about $2 (7%).", self.text())
         up = self.view()["upkeep"][0]
         self.assertEqual(up["window_cost_usd"], 2.0)
         self.assertEqual(up["cost_usd"], 7.0)

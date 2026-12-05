@@ -239,13 +239,16 @@ class PlainStatus2Test(ServerCase):
 
     # ---- F3 ---------------------------------------------------------------------------------------------------
     def test_f3_open_first_finished_collapsed(self):
+        # ROI S1 (Codex GO 12-05, P0 r0 section 4.2): Finished is no longer collapsed, it is the main list of
+        # results; open work still comes first, under "Spent without a result yet".
         body = self.page("/assignments")
-        m = re.search(r"<details( [^>]*)?><summary>Finished \(last 7 days\)</summary>(.*?)</details>", body, re.S)
+        self.assertNotIn("<details", body)
+        m = re.search(r"<h2>Finished \(last 7 days\)</h2>(.*)$", body, re.S)
         self.assertIsNotNone(m, body)
-        self.assertNotIn("open", m.group(1) or "")
-        finished = visible(m.group(2))
+        finished = visible(m.group(1))
         self.assertIn("Recently finished thing", finished)
         before = visible(body[:m.start()])
+        self.assertIn("Spent without a result yet", before)
         for title in ("Admin portal", "Ship the relay release", "Resume Noteling", "Operating defaults parked"):
             self.assertIn(title, before)
             self.assertNotIn(title, finished)
@@ -254,7 +257,6 @@ class PlainStatus2Test(ServerCase):
         text = visible(body)
         self.assertNotIn("Old finished thing", text)
         self.assertNotIn("Long cancelled thing", text)
-
 
 if __name__ == "__main__":
     unittest.main()
