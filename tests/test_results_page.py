@@ -19,6 +19,8 @@ R12 (live shots 12-05 16:44Z) The same issue or PR cited twice (a comment anchor
     long list shows the first 5 and "and N more".
 R13 (live shots) An open assignment that has used nothing is not "spent": it is counted in one line under the list.
 R14 A done assignment no session worked on reads "Done 1 h ago." (no "took 0 sessions, nothing").
+R15 (run2 mutants r23, r24) An employee with nothing in the window gets no top line; the still-spending line
+    names the configured hours, not a fixed 24.
 """
 import json
 import re
@@ -302,6 +304,28 @@ class ResultsPageTest(ServerCase):
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
         self.assertIn("Quick one Vesper Done 1 h ago.", text)
         self.assertNotIn("0 sessions", text)
+
+    # R15 (run2 survivors r23, r24)
+    def test_r15_idle_employee_has_no_top_line(self):
+        idle = {"sessions": 0, "finished": 0, "open": 0, "total_usd": 0.0, "unknown_cost_sessions": 0,
+                "upkeep_usd": 0.0, "upkeep_share": None}
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [],
+                "employees": [{"employee": VESPER, "summary": idle}],
+                "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+                "assignments": []}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
+        self.assertNotIn("Vesper: Finished", text)
+        self.assertIn("No sessions yet.", text)
+
+    def test_r15_still_spending_uses_the_configured_hours(self):
+        row = dict(_row("Burner", 30.0), recent_usd=12.0,
+                   flags={"open_and_burning": True, "done_without_evidence": None})
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [], "employees": [],
+                "settings": {"burn_hours": 6, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+                "assignments": [row]}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
+        self.assertIn("About $12 of it in the last 6 h.", text)
+        self.assertNotIn("last 24 h", text)
 
 def pages_delivered(items):
     from telemetry import views
