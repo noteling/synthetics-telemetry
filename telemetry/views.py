@@ -8,6 +8,7 @@ Every function takes a TenantStore and the read time; nothing here can name anot
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 
 from .contract import format_ts, parse_ts
@@ -21,6 +22,50 @@ FOCUS_SESSIONS = 6  # plain3: how many recent sessions decide which assignment a
 
 def _money(x):
     return round(float(x), 6)
+
+
+# ROI S1 ("Results", Codex GO 12-05): what an assignment delivered, in words a human reads. Links first, then the
+# kind of proof; never the ref itself or the raw note (Q5).
+PROOF_WORDS = {"answer": "a reply in the team's messages", "file": "a file kept on this Mac", "commit": "a commit",
+               "check": "a test run", "pr": "a link", "url": "a link", "other": "a note"}
+OVERRIDE_WORDS = "accepted without proof"
+
+
+GITHUB_REF = re.compile(r"https://github\.com/[^/]+/[^/]+/(pull|issues|commit)/(\w+)")
+
+
+def link_text(ref):
+    m = GITHUB_REF.match(ref)
+    if m:
+        return {"pull": "Pull request %s", "issues": "Issue %s"}.get(m.group(1), "Commit") % m.group(2) \
+            if m.group(1) != "commit" else "Commit"
+    m = re.match(r"https://([^/]+)", ref)
+    return "Link on %s" % m.group(1) if m else "Link"
+
+
+def delivered(items):
+    """[{text, href}] for one assignment's evidence: links first, then proof kinds in words (stronger proof first:
+    confirmed by someone else, then checked, then tried), each once."""
+    rank = {"verified": 0, "observed": 1, "attempted": 2}
+    links, words, seen = [], [], set()
+    for n, item in enumerate(items):
+        if item.get("link"):
+            entry = {"text": link_text(item["ref"]), "href": item["ref"]}
+        elif item.get("level") == "override":
+            entry = {"text": OVERRIDE_WORDS, "href": None}
+        else:
+            entry = {"text": PROOF_WORDS.get(item.get("kind"), PROOF_WORDS["other"]), "href": None}
+        # R12: one issue or PR cited twice (a comment anchor, a trailing slash) is one item
+        m = GITHUB_REF.match(entry["href"]) if entry["href"] else None
+        key = (entry["text"], m.group(0) if m else entry["href"])
+        if key in seen:
+            continue
+        seen.add(key)
+        if entry["href"]:
+            links.append(entry)
+        else:
+            words.append((rank.get(item.get("level"), 3), n, entry))
+    return links + [entry for _, _, entry in sorted(words, key=lambda w: (w[0], w[1]))]
 
 
 def _age(now, ts):
@@ -436,7 +481,7 @@ def assignments_view(store, now, window_days=WINDOW_DAYS):
     for run in runs:
         for work_id, share in run["shares"]:
             acc = per_work.setdefault(work_id, {"cost": 0.0, "recorded": 0.0, "inferred": 0.0, "sessions": 0,
-                                                "unknown": 0, "recent": 0.0})
+                                                "unknown": 0, "recent": 0.0, "window": 0.0})
             acc["sessions"] += 1
             if run["cost_usd"] is None:
                 acc["unknown"] += 1
@@ -447,7 +492,10 @@ def assignments_view(store, now, window_days=WINDOW_DAYS):
                 acc[run["attribution"]] += part
             if run["ended_at"] >= burn_from:
                 acc["recent"] += part
-    empty = {"cost": 0.0, "recorded": 0.0, "inferred": 0.0, "sessions": 0, "unknown": 0, "recent": 0.0}
+            if run["ended_at"] >= window_from:
+                acc["window"] += part
+    empty = {"cost": 0.0, "recorded": 0.0, "inferred": 0.0, "sessions": 0, "unknown": 0, "recent": 0.0,
+             "window": 0.0}
 
     rows, upkeep = [], {}
     done_at = {}
@@ -455,11 +503,13 @@ def assignments_view(store, now, window_days=WINDOW_DAYS):
         acc = per_work.get(w["work_id"], empty)
         if w["kind"] == "routine":
             up = upkeep.setdefault(w["employee"], {"employee": w["employee"], "works": 0, "cost_usd": 0.0,
-                                                   "sessions": 0, "unknown_cost_sessions": 0})
+                                                   "sessions": 0, "unknown_cost_sessions": 0,
+                                                   "window_cost_usd": 0.0})
             up["works"] += 1
             up["cost_usd"] = _money(up["cost_usd"] + acc["cost"])
             up["sessions"] += acc["sessions"]
             up["unknown_cost_sessions"] += acc["unknown"]
+            up["window_cost_usd"] = _money(up["window_cost_usd"] + acc["window"])
             continue
         items = evidence.get(w["work_id"], [])
         done = w["status"] == "done"
@@ -476,6 +526,7 @@ def assignments_view(store, now, window_days=WINDOW_DAYS):
             "cost_usd": _money(acc["cost"]),
             "cost_by_attribution": {"recorded": _money(acc["recorded"]), "inferred": _money(acc["inferred"])},
             "sessions": acc["sessions"], "unknown_cost_sessions": acc["unknown"], "evidence": items,
+            "delivered": delivered(items), "recent_usd": _money(acc["recent"]),
             "flags": {"open_and_burning": burning, "done_without_evidence": dwe}})
     rows.sort(key=lambda r: (r["employee"], -(r["priority"] or 0), r["work_id"]))
 
@@ -498,9 +549,16 @@ def assignments_view(store, now, window_days=WINDOW_DAYS):
                 unattributed += run["cost_usd"]
         done_rows = [r for r in rows if r["employee"] == eid and r["done_at"] and r["done_at"] >= window_from]
         cpd = _money(sum(r["cost_usd"] for r in done_rows) / len(done_rows)) if done_rows else None
+        upkeep_usd = upkeep.get(eid, {}).get("window_cost_usd", 0.0)
+        summary = {"finished": len(done_rows),
+                   "open": sum(1 for r in rows if r["employee"] == eid and r["status"] in OPEN),
+                   "total_usd": _money(total), "sessions": sessions, "unknown_cost_sessions": unknown,
+                   "upkeep_usd": _money(upkeep_usd),
+                   "upkeep_share": round(upkeep_usd / total, 2) if total > 0 else None}
         employees.append({"employee": eid, "total_usd": _money(total), "attributed_usd": _money(attributed),
                           "unattributed_usd": _money(unattributed), "unknown_cost_sessions": unknown,
-                          "sessions": sessions, "done": len(done_rows), "cost_per_done_usd": cpd})
+                          "sessions": sessions, "done": len(done_rows), "cost_per_done_usd": cpd,
+                          "summary": summary})
 
     days = {}
 

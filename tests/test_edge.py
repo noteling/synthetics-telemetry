@@ -65,7 +65,29 @@ class EdgeFixtureTest(ServerCase):
         self.assertEqual(rows, {"emp-a": "yellow", "emp-b": "grey", "emp-c": "grey", "emp-d": "grey"})
 
     def test_assignments(self):
-        self.assertEqual(self.views()["assignments"], self.expected["assignments"])
+        # ROI S1 ("Results") adds keys only: every earlier key keeps its value; the new ones are checked by hand here.
+        view = self.views()["assignments"]
+        delivered, recent = {}, {}
+        for row in view["assignments"]:
+            delivered[row["work_id"]] = row.pop("delivered")
+            recent[row["work_id"]] = row.pop("recent_usd")
+        self.assertEqual(delivered, {
+            "w1": [{"text": "Pull request 1", "href": "https://github.com/example/widget/pull/1"}],
+            "w2": [], "w10": [], "w11": [], "w20": [],
+            "w21": [{"text": "accepted without proof", "href": None}]})
+        self.assertEqual(recent, {"w1": 0.0, "w2": 0.0, "w10": 12.0, "w11": 0.0, "w20": 0.0, "w21": 0.0})
+        summaries = {e["employee"]: e.pop("summary") for e in view["employees"]}
+        self.assertEqual(summaries, {
+            "emp-a": {"finished": 0, "open": 2, "total_usd": 12.0, "sessions": 4, "unknown_cost_sessions": 0,
+                      "upkeep_usd": 0.5, "upkeep_share": 0.04},
+            "emp-b": {"finished": 1, "open": 1, "total_usd": 14.0, "sessions": 2, "unknown_cost_sessions": 0,
+                      "upkeep_usd": 0.0, "upkeep_share": 0.0},
+            "emp-c": {"finished": 1, "open": 1, "total_usd": 0.0, "sessions": 1, "unknown_cost_sessions": 1,
+                      "upkeep_usd": 0.0, "upkeep_share": None},
+            "emp-d": {"finished": 0, "open": 0, "total_usd": 0.2, "sessions": 1, "unknown_cost_sessions": 0,
+                      "upkeep_usd": 0.0, "upkeep_share": 0.0}})
+        self.assertEqual([u.pop("window_cost_usd") for u in view["upkeep"]], [0.5])
+        self.assertEqual(view, self.expected["assignments"])
 
     def test_diagnostics(self):
         self.assertEqual(self.views()["diagnostics"], self.expected["diagnostics"])

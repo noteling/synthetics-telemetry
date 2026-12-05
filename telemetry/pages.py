@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from html import escape
 
+from . import views
 from .contract import parse_ts
 
 STYLESHEET = """\
@@ -201,7 +202,7 @@ def _for(as_of, since):
     return "" if s is None else "for %s" % _dur(s)
 
 
-NAV = (("/", "Status"), ("/assignments", "Assignments"))
+NAV = (("/", "Status"), ("/assignments", "Results"))
 FOOTER = '<footer class="foot-links"><a href="/diagnostics">Operator diagnostics</a></footer>'
 
 
@@ -380,79 +381,127 @@ LEVEL = {"verified": "confirmed by someone else", "observed": "checked", "attemp
 
 
 def _link_text(ref):
-    m = re.match(r"https://github\.com/[^/]+/[^/]+/(pull|issues|commit)/(\w+)", ref)
-    if m:
-        return {"pull": "Pull request %s", "issues": "Issue %s"}.get(m.group(1), "Commit") % m.group(2) \
-            if m.group(1) != "commit" else "Commit"
-    m = re.match(r"https://([^/]+)", ref)
-    return "Link on %s" % m.group(1) if m else "Link"
+    return views.link_text(ref)
+
+
+def about_usd(x):
+    """ROI S1 (Codex Q2): money a human reads, whole dollars after "about"; the JSON keeps the exact value."""
+    if x is None:
+        return "an unknown amount"
+    if x <= 0:
+        return "nothing"
+    if x < 1:
+        return "under $1"
+    return "about $%d" % int(x + 0.5)
+
+
+def _n(count, word):
+    return "%d %s%s" % (count, word, "" if count == 1 else "s")
+
+
+DELIVERED_MAX = 5  # R12: a long list shows the first ones and "and N more"
+
+
+def _delivered(items):
+    parts = []
+    for d in items[:DELIVERED_MAX]:
+        if d["href"]:
+            parts.append('<a href="%s" rel="noreferrer">%s</a>' % (esc(d["href"]), esc(d["text"])))
+        else:
+            parts.append(esc(d["text"]))
+    if len(items) > DELIVERED_MAX:
+        parts.append("and %d more" % (len(items) - DELIVERED_MAX))
+    return ", ".join(parts)
+
+
+def _proof_notes(r):
+    dwe = r["flags"]["done_without_evidence"]
+    if dwe == "missing":
+        return '<p class="todo">Marked done with no proof attached. Check it before relying on it.</p>'
+    if dwe == "override":
+        return '<p class="todo">Marked done by an explicit exception. %s</p>' % NOTHING
+    return ""
 
 
 def assignments_page(view, login, csrf, names=None):
+    """ROI S1 "Results" (Codex GO 12-05, rulings Q1-Q6, F1-F2): what each employee finished and what it cost, what
+    is still spending without a result, and upkeep. Plain words, whole dollars, no IDs, no raw evidence notes."""
     names = names or {}
     as_of = view["as_of"]
     s = view["settings"]
-    rows, finished = [], []
+    days = view["window_days"]
+    open_rows, finished = [], []
+    unspent = 0
     for r in view["assignments"]:
-        notes = []
-        if r["flags"]["open_and_burning"]:
-            notes.append('<span class="tag">still spending</span><p class="todo">Open for over %s h and still '
-                         'spending (at least %s in that time). Worth asking whether it is stuck.</p>'
-                         % (esc(s.get("burn_hours")), esc(_usd(float(s.get("burn_usd") or 0)))))
-        dwe = r["flags"]["done_without_evidence"]
-        if dwe == "missing":
-            notes.append('<span class="tag">no proof</span><p class="todo">Marked done with no proof attached. '
-                         'Check it before relying on it.</p>')
-        elif dwe == "override":
-            notes.append('<span class="tag amber">accepted without proof</span><p class="todo">Marked done by an '
-                         'explicit exception. %s</p>' % NOTHING)
-        outcome, hidden = [], 0
-        for item in r["evidence"]:
-            if item["link"]:
-                outcome.append('<a href="%s" rel="noreferrer">%s</a> <span class="muted">%s</span>' % (
-                    esc(item["ref"]), esc(_link_text(item["ref"])), esc(LEVEL.get(item["level"], ""))))
-            else:
-                hidden += 1
-        if hidden:
-            outcome.append('<span class="muted">Proof recorded%s</span>' % (" (%d items)" % hidden if hidden > 1 else ""))
-        cost = _usd(r["cost_usd"])
-        if r["unknown_cost_sessions"]:
-            n = r["unknown_cost_sessions"]
-            cost += ' <span class="muted">plus %d session%s of unknown cost</span>' % (n, "" if n == 1 else "s")
-        rows.append('<tr><td>%s</td><td>%s%s</td><td><span class="chip">%s</span><br><span class="muted">since %s'
-                    '</span></td><td class="wide num">%s</td><td class="num">%s</td><td class="wide">%s</td></tr>' % (
-                        esc(_name(r["employee"], names)), esc(plain(r["title"]) or "An untitled assignment"),
-                        "".join(notes), esc(STATUS.get(r["status"], "Unclear")), _rel(r["status_since"], as_of),
-                        esc(_age(r["age_s"])), cost, "; ".join(outcome)))
+        who = esc(_name(r["employee"], names))
+        title = esc(plain(r["title"]) or "An untitled assignment")
         if r["status"] in ("done", "cancelled"):
-            row = rows.pop()
             age = _secs(as_of, r["status_since"])
-            if age is not None and age <= view["window_days"] * 86400:
-                finished.append((r["status_since"], row))
-    head = ('<div class="table"><table><thead><tr><th>Employee</th><th>Assignment</th><th>Status</th>'
-            '<th class="wide num">Started</th><th class="num">Cost so far</th><th class="wide">Result</th></tr>'
-            '</thead><tbody>%s</tbody></table></div>')
-    # open work first; finished work of the window collapsed below it, newest first; older finished work is left out
-    table = head % "".join(rows) if rows else '<p class="empty muted">Nothing open.</p>'
-    if finished:
-        finished.sort(key=lambda f: f[0], reverse=True)
-        table += ('<details class="finished"><summary>Finished (last %d days)</summary>%s</details>'
-                  % (view["window_days"], head % "".join(row for _, row in finished)))
-    emps = "".join('<tr><td>%s</td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td>'
-                   '<td class="num">%d</td><td class="num">%s</td></tr>' % (
-                       esc(_name(e["employee"], names)), esc(_usd(e["total_usd"])), esc(_usd(e["unattributed_usd"])),
-                       e["unknown_cost_sessions"] or "", e["done"], esc(_usd(e["cost_per_done_usd"])))
-                   for e in view["employees"])
-    per_emp = ('<h2>Last %d days</h2><div class="table"><table><thead><tr><th>Employee</th><th class="num">Spent</th>'
-               '<th class="num">Not tied to an assignment</th><th class="num">Unknown-cost sessions</th>'
-               '<th class="num">Finished</th><th class="num">Average per finished assignment</th></tr></thead>'
-               '<tbody>%s</tbody></table></div>' % (view["window_days"], emps))
-    upkeep = "".join("<li>%s: %s on %d regular check-in%s</li>" % (
-        esc(_name(u["employee"], names)), esc(_usd(u["cost_usd"])), u["works"], "" if u["works"] == 1 else "s")
-        for u in view["upkeep"])
-    body = ('<p class="muted sub">Costs are in %s.</p>' % esc(s["cost_label"])
-            + table + per_emp + ('<h2>Regular check-ins</h2><ul class="plain">%s</ul>' % upkeep if upkeep else ""))
-    return page("Assignments", body, login, csrf, active="/assignments")
+            if age is None or age > days * 86400:
+                continue
+            if r["status"] == "done":
+                line = "Done %s" % _rel(r["status_since"], as_of)
+                if r["sessions"]:
+                    line += ", took %s, %s" % (_n(r["sessions"], "session"), about_usd(r["cost_usd"]))
+                line += "."
+                got = r.get("delivered") or []
+                if got:
+                    line += " Delivered: %s." % _delivered(got)
+            else:
+                line = ("Dropped after %s." % about_usd(r["cost_usd"])) if r["cost_usd"] > 0 else "Dropped."
+            finished.append((r["status_since"], '<li><strong>%s</strong> <span class="muted">%s</span><br>%s%s</li>'
+                             % (title, who, line, _proof_notes(r))))
+            continue
+        if not r["cost_usd"] and not r["unknown_cost_sessions"]:
+            unspent += 1  # R13: nothing used is not "spent"; counted in one line
+            continue
+        if r["cost_usd"]:
+            line = "Open %s, %s so far" % (_dur(r["age_s"] or 0), about_usd(r["cost_usd"]))
+            if r["unknown_cost_sessions"]:
+                line += ", plus %s of unknown cost" % _n(r["unknown_cost_sessions"], "session")
+        else:
+            line = "Open %s, %s of unknown cost so far" % (_dur(r["age_s"] or 0),
+                                                         _n(r["unknown_cost_sessions"], "session"))
+        line += "."
+        if r["flags"]["open_and_burning"]:
+            # F1: a plain fact, no question to the reader
+            line += " %s of it in the last %s h." % (about_usd(r.get("recent_usd")).capitalize(),
+                                                      esc(s.get("burn_hours")))
+        open_rows.append((-(r["cost_usd"] or 0), r["work_id"],
+                          '<li><strong>%s</strong> <span class="muted">%s · %s</span><br>%s</li>'
+                          % (title, who, esc(STATUS.get(r["status"], "Unclear")), line)))
+    tops = []
+    for e in view["employees"]:
+        m = e.get("summary")
+        if not m or (not m["sessions"] and not m["finished"] and not m["open"]):
+            continue
+        line = "%s: Finished %s, %d still open." % (esc(_name(e["employee"], names)), _n(m["finished"], "thing"),
+                                                     m["open"])
+        if m["sessions"]:
+            line += " Used %s of plan usage (not billed) in %s" % (about_usd(m["total_usd"]),
+                                                                  _n(m["sessions"], "session"))
+            if m["unknown_cost_sessions"]:
+                line += ", %d of them of unknown cost" % m["unknown_cost_sessions"]
+            line += "."
+        if m["upkeep_usd"] > 0 and m["upkeep_share"] is not None:
+            line += " Of that, regular check-ins took %s (%d%%)." % (about_usd(m["upkeep_usd"]),
+                                                                     int(m["upkeep_share"] * 100 + 0.5))
+        tops.append("<li>%s</li>" % line)
+    body = ('<p class="muted sub">Last %d days. Dollar amounts are plan usage measured as %s, not money billed.</p>'
+            % (days, esc(s["cost_label"])))
+    body += '<ul class="plain">%s</ul>' % "".join(tops) if tops else '<p class="empty muted">No sessions yet.</p>'
+    open_rows.sort()
+    body += '<h2>Spent without a result yet</h2>' + (
+        '<ul class="plain">%s</ul>' % "".join(r[2] for r in open_rows) if open_rows
+        else '<p class="empty muted">Nothing open.</p>' if not unspent else "")
+    if unspent:
+        body += '<p class="muted">%d more open assignment%s used nothing yet.</p>' % (
+            unspent, " has" if unspent == 1 else "s have")
+    finished.sort(key=lambda f: f[0], reverse=True)
+    body += '<h2>Finished (last %d days)</h2>' % days + (
+        '<ul class="plain">%s</ul>' % "".join(f[1] for f in finished) if finished
+        else '<p class="empty muted">Nothing finished yet.</p>')
+    return page("Results", body, login, csrf, active="/assignments")
 
 
 def diagnostics_page(view, login, csrf, names=None):

@@ -34,6 +34,12 @@ All take `--data DIR` first (in the container: `docker exec <c> python -m teleme
 - `/login` → `/` (Now), `/assignments`, `/diagnostics`. No JavaScript; Now refreshes every 60 s. Every page uses one
   stylesheet served by the app at `/static/app.css` (system fonts, light and dark following the browser); the CSP
   allows styles only from it (`style-src 'self'`) and nothing else from anywhere, so the pages work offline.
+- `/assignments` is the **Results** page (ROI S1, 12-05): per employee over the last 7 days, what was finished and
+  what it used ("about $X of plan usage (not billed)", whole dollars; exact values stay in `/v1/assignments.json`),
+  then "Spent without a result yet" (open assignments by cost), then "Finished" (newest first, with what each
+  delivered: links first, then the kind of proof in words, never the raw evidence note). A run's cost is split
+  equally over the works it touched, so a single item is "about". JSON adds `summary` per employee,
+  `delivered` and `recent_usd` per assignment, `window_cost_usd` per upkeep row; every earlier key stays.
 - Diagnostics "Gaps" lists seq ranges a source never sent. From Lantern they are normal and grow with every pass:
   `seq` is the home's audit seq and Lantern sends only work, run and question rows, so memory, outbox, event,
   job and runtime rows leave gaps. A gap is a loss only if the home has a work/run/question row inside it.

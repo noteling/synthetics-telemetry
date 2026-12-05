@@ -92,7 +92,7 @@ class PagesV2Test(ServerCase):
 
     def test_p5_active_nav_and_logout_form_keep_the_csrf(self):
         body = self.get("/assignments", self.cookie).body.decode("utf-8")
-        self.assertIn('<a href="/assignments" class="on" aria-current="page">Assignments</a>', body)
+        self.assertIn('<a href="/assignments" class="on" aria-current="page">Results</a>', body)
         self.assertIn('<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="',
                       body)
 
