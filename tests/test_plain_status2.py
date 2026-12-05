@@ -249,8 +249,9 @@ class PlainStatus2Test(ServerCase):
         self.assertIn("Recently finished thing", finished)
         before = visible(body[:m.start()])
         self.assertIn("Spent without a result yet", before)
+        # these open works used nothing in this fixture, so R13 counts them in one line above Finished
+        self.assertRegex(before, r"\d+ more open assignments have used nothing yet")
         for title in ("Admin portal", "Ship the relay release", "Resume Noteling", "Operating defaults parked"):
-            self.assertIn(title, before)
             self.assertNotIn(title, finished)
         self.assertNotIn("Recently finished thing", before)
         self.assertLess(finished.index("Latest finished thing"), finished.index("Recently finished thing"))

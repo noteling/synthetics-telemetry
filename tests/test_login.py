@@ -199,7 +199,10 @@ class LoginTest(ServerCase):
         self.assertEqual(sorted(lim.buckets), ["c"])
 
     def test_html_escapes_tenant_text(self):
-        self.ingest(self.t["emp-a"], [ev(2, title="<script>alert(1)</script> CANARY-A")])
+        # an open one for Status and a done one for Results (ROI S1 R13 leaves open work that used nothing out of
+        # the Results list)
+        self.ingest(self.t["emp-a"], [ev(2, title="<script>alert(1)</script> CANARY-A"),
+                                      ev(3, work_id="w2", title="<script>alert(2)</script> CANARY-A", status="done")])
         cookie = self.viewer(self.t["tenant"], "ann")
         for path in ("/", "/assignments"):
             body = self.get(path, cookie).body

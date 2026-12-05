@@ -18,6 +18,7 @@ R11 Every JSON key the Assignments view had stays.
 R12 (live shots 12-05 16:44Z) The same issue or PR cited twice (a comment anchor, a trailing slash) shows once; a
     long list shows the first 5 and "and N more".
 R13 (live shots) An open assignment that has used nothing is not "spent": it is counted in one line under the list.
+R14 A done assignment no session worked on reads "Done 1 h ago." (no "took 0 sessions, nothing").
 """
 import json
 import re
@@ -201,7 +202,7 @@ class ResultsPageTest(ServerCase):
         self.assertNotIn("?", text)
 
     def test_r6_open_sorted_by_cost(self):
-        view = {"as_of": "2026-12-03T12:00:00Z", "window_days": 7, "upkeep": [], "employees": [],
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [], "employees": [],
                 "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
                 "assignments": [_row("Small one", 2.0), _row("Big one", 40.0), _row("Middle one", 9.0)]}
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"}))
@@ -265,9 +266,9 @@ class ResultsPageTest(ServerCase):
 
     def test_r12_long_list_is_cut_at_five(self):
         row = _row("Many links", 4.0)
-        row.update(status="done", status_since="2026-12-03T11:00:00Z", sessions=2, delivered=[
+        row.update(status="done", status_since="2026-12-03T11:00:00.000000Z", sessions=2, delivered=[
             {"text": "Pull request %d" % n, "href": "https://github.com/o/r/pull/%d" % n} for n in range(1, 8)])
-        view = {"as_of": "2026-12-03T12:00:00Z", "window_days": 7, "upkeep": [], "employees": [],
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [], "employees": [],
                 "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
                 "assignments": [row]}
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" ,", ",").replace(" .", ".")
@@ -277,19 +278,30 @@ class ResultsPageTest(ServerCase):
 
     # R13
     def test_r13_open_with_nothing_used_is_one_count_line(self):
-        view = {"as_of": "2026-12-03T12:00:00Z", "window_days": 7, "upkeep": [], "employees": [],
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [], "employees": [],
                 "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
                 "assignments": [_row("Big one", 40.0), _row("Free one", 0.0), _row("Free two", 0.0),
                                 dict(_row("Unknown one", 0.0), unknown_cost_sessions=1)]}
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
         self.assertIn("Big one", text)
-        self.assertIn("Unknown one", text)
+        self.assertIn("Open 3 h, 1 session of unknown cost so far.", text)
         self.assertNotIn("Free one", text)
         self.assertNotIn("nothing so far", text)
         self.assertIn("2 more open assignments have used nothing yet.", text)
         view["assignments"] = [_row("Free one", 0.0)]
         text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
         self.assertIn("1 more open assignment has used nothing yet.", text)
+
+    # R14
+    def test_r14_done_with_no_sessions(self):
+        row = _row("Quick one", 0.0)
+        row.update(status="done", status_since="2026-12-03T11:00:00.000000Z", sessions=0)
+        view = {"as_of": "2026-12-03T12:00:00.000000Z", "window_days": 7, "upkeep": [], "employees": [],
+                "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+                "assignments": [row]}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
+        self.assertIn("Quick one Vesper Done 1 h ago.", text)
+        self.assertNotIn("0 sessions", text)
 
 def pages_delivered(items):
     from telemetry import views
@@ -298,7 +310,7 @@ def pages_delivered(items):
 
 def _row(title, cost):
     return {"work_id": "w", "employee": VESPER, "title": title, "status": "ready", "status_since":
-            "2026-12-03T09:00:00Z", "first_seen": "2026-12-03T09:00:00Z", "age_s": 10800, "cost_usd": cost,
+            "2026-12-03T09:00:00.000000Z", "first_seen": "2026-12-03T09:00:00.000000Z", "age_s": 10800, "cost_usd": cost,
             "sessions": 1, "unknown_cost_sessions": 0, "evidence": [], "delivered": [], "recent_usd": 0.0,
             "flags": {"open_and_burning": False, "done_without_evidence": None}}
 
