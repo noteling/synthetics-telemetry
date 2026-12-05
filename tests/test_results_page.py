@@ -15,6 +15,9 @@ R8  Upkeep: the top line adds "Of that, regular check-ins took about $2 (7%)." o
 R9  No IDs, hashes or raw timestamps in visible text; F2: no "Most of it went to" line.
 R10 A done assignment with no proof keeps its "check it" line.
 R11 Every JSON key the Assignments view had stays.
+R12 (live shots 12-05 16:44Z) The same issue or PR cited twice (a comment anchor, a trailing slash) shows once; a
+    long list shows the first 5 and "and N more".
+R13 (live shots) An open assignment that has used nothing is not "spent": it is counted in one line under the list.
 """
 import json
 import re
@@ -249,6 +252,44 @@ class ResultsPageTest(ServerCase):
         for key in ("employee", "works", "cost_usd", "sessions", "unknown_cost_sessions"):
             self.assertIn(key, self.view()["upkeep"][0])
 
+
+    # R12
+    def test_r12_same_link_once(self):
+        items = [{"level": "observed", "kind": "pr", "ref": r, "note": None, "link": True} for r in (
+            "https://github.com/o/r/issues/188", "https://github.com/o/r/issues/188#issuecomment-1",
+            "https://github.com/o/r/pull/5", "https://github.com/o/other/pull/5/", "https://github.com/o/r/pull/5")]
+        self.assertEqual(pages_delivered(items), [
+            {"text": "Issue 188", "href": "https://github.com/o/r/issues/188"},
+            {"text": "Pull request 5", "href": "https://github.com/o/r/pull/5"},
+            {"text": "Pull request 5", "href": "https://github.com/o/other/pull/5/"}])
+
+    def test_r12_long_list_is_cut_at_five(self):
+        row = _row("Many links", 4.0)
+        row.update(status="done", status_since="2026-12-03T11:00:00Z", sessions=2, delivered=[
+            {"text": "Pull request %d" % n, "href": "https://github.com/o/r/pull/%d" % n} for n in range(1, 8)])
+        view = {"as_of": "2026-12-03T12:00:00Z", "window_days": 7, "upkeep": [], "employees": [],
+                "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+                "assignments": [row]}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" ,", ",").replace(" .", ".")
+        self.assertIn("Delivered: Pull request 1, Pull request 2, Pull request 3, Pull request 4, Pull request 5, "
+                      "and 2 more.", text)
+        self.assertNotIn("Pull request 6", text)
+
+    # R13
+    def test_r13_open_with_nothing_used_is_one_count_line(self):
+        view = {"as_of": "2026-12-03T12:00:00Z", "window_days": 7, "upkeep": [], "employees": [],
+                "settings": {"burn_hours": 24, "burn_usd": 10.0, "cost_label": "API-equivalent USD"},
+                "assignments": [_row("Big one", 40.0), _row("Free one", 0.0), _row("Free two", 0.0),
+                                dict(_row("Unknown one", 0.0), unknown_cost_sessions=1)]}
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
+        self.assertIn("Big one", text)
+        self.assertIn("Unknown one", text)
+        self.assertNotIn("Free one", text)
+        self.assertNotIn("nothing so far", text)
+        self.assertIn("2 more open assignments have used nothing yet.", text)
+        view["assignments"] = [_row("Free one", 0.0)]
+        text = visible(pages.assignments_page(view, "ann", "c", {VESPER: "Vesper"})).replace(" .", ".")
+        self.assertIn("1 more open assignment has used nothing yet.", text)
 
 def pages_delivered(items):
     from telemetry import views
