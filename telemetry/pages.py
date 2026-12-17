@@ -372,6 +372,8 @@ def now_page(view, login, csrf, names=None):
     body = ('<p class="muted sub">Updates every minute.</p>'
             + ('<div class="cards">%s</div>' % "".join(cards) if cards else
                '<p class="empty muted">No employees yet.</p>'))
+    if view.get("show_access"):
+        body = '<p><a href="/access">Employee access</a></p>' + body
     return page("Status", body, login, csrf, refresh=60, active="/")
 
 

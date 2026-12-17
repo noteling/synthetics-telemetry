@@ -70,3 +70,46 @@ python3 -m tools.check_replay HOME/state.sqlite3 /tmp/tlm-extract-XXXX/events.nd
 The checker replays the NDJSON into a temporary server at clock TO. It compares cost, attributed cost, run count,
 the waiting set and the oldest blocker with its own SQL over the source, and exits 1 on any difference. The extract
 may name people or customers in titles: keep it out of the repo and delete it after the check.
+
+## Optional employee access report (direct local installation only)
+
+Read-only, off by default. Not part of hosted telemetry, its ingest, API or tenant export.
+Use a private data directory (0700) on a trusted single-user host. Do **not** share it with
+a public instance. No proxy or tunnel: HTTP loopback cookies are not Secure and are shared
+across ports on the same host. Local processes and the OS account must be trusted.
+
+One-time owner deployment step, from this repo with the portal stopped. Run in the owner
+environment with Synthetics importable. Check the tenant and immutable viewer ID against
+the intended login; do not select by name, token or creation order. Verify every supplied
+home belongs to this tenant: the export uses your explicit mapping, not ingest data.
+
+    python3 -m telemetry --data "$DATA" viewer list "$TENANT"
+    sh tools/bind-access.sh "$DATA" "$TENANT" "$VIEWER_ID" "$HOME_ONE" "$HOME_TWO"
+
+Check the printed viewer ID **and login** before restarting. The sole binding replaces any
+previous one and signs out affected tenants. To revoke, run
+`python3 -m telemetry --data "$DATA" access-unbind`. On error or mismatch leave stopped
+and verify revocation. The portal itself needs only telemetry and its private data, **not**
+access to homes. Restart it without the owner's environment:
+
+    python3 -m telemetry --data "$DATA" serve --host 127.0.0.1 --port 8741 --insecure-dev --local-access
+
+Sign back in at http://127.0.0.1:8741/ and follow Employee access. Saved executor settings
+can differ from a running worker. “Assume on” means there is no proven denial; it is not
+a probe of Keychain, mail or browser access. No settings can be changed here.
+
+Refresh owner-side after changes, always with the complete home list:
+
+    python3 -m tools.access_export --data "$DATA" "$TENANT" "$HOME_ONE" "$HOME_TWO"
+
+Do not overlap with deletion or rebinding. The exporter opens databases read-only and
+atomically replaces `tenants/<tenant>.access.json` (0600); failure can leave an older report.
+It contains employee IDs, names, mode and active grant paths. Treat these labels and paths
+as private; never put credentials in them. No purpose text or credential references are
+exported. Unbinding prevents viewing but retains the file; remove it when retiring access.
+Tenant deletion also removes it. Exclude reports from portable backups; after restoring a
+control database check bindings and invalidate restored sessions before serving.
+
+To verify the owner workflow against a matching Synthetics installation without changing
+any real accounts, run `python3 -m tools.check_access` from this checkout. It uses temporary
+employees and a disposable portal, and never starts a listener.

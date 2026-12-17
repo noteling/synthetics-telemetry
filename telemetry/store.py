@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS tokens (
 CREATE TABLE IF NOT EXISTS viewers (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), login TEXT NOT NULL UNIQUE,
   pw_hash TEXT NOT NULL, must_change INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, disabled_at TEXT);
+CREATE TABLE IF NOT EXISTS access_reader (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  viewer_id TEXT NOT NULL REFERENCES viewers(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS sessions (
   id_hash TEXT PRIMARY KEY, viewer_id TEXT NOT NULL REFERENCES viewers(id), csrf TEXT NOT NULL,
   created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
@@ -195,6 +199,34 @@ class Control(object):
             raise ValueError("login already exists")
         return password
 
+    def active_viewers(self, tenant):
+        return self.conn.execute(
+            "SELECT v.id, v.login FROM viewers v JOIN tenants t ON t.id=v.tenant_id "
+            "WHERE t.id=? AND t.disabled_at IS NULL AND v.disabled_at IS NULL ORDER BY v.login",
+            (tenant,)).fetchall()
+
+    def bind_reader(self, tenant, viewer):
+        """Local operator only. One read binding per installation; revoke sessions atomically."""
+        db = self.conn
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            login = None
+            if viewer is not None:
+                login = dict(self.active_viewers(tenant)).get(viewer)
+                if login is None:
+                    raise ValueError("expected active viewer ID in tenant")
+            db.execute("DELETE FROM sessions WHERE viewer_id IN "
+                       "(SELECT id FROM viewers WHERE tenant_id=? OR tenant_id IN "
+                       "(SELECT tenant_id FROM access_reader))", (tenant,))
+            db.execute("DELETE FROM access_reader")
+            if viewer is not None:
+                db.execute("INSERT INTO access_reader VALUES(1, ?, ?)", (tenant, viewer))
+            db.execute("COMMIT")
+            return login
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
     def disable_viewer(self, login):
         """Disable a viewer and end every session of it at once. False when there is no such active viewer."""
         conn = self.conn
@@ -259,7 +291,9 @@ class Control(object):
             return None
         sha = token_sha(cookie)
         row = self.conn.execute(
-            "SELECT s.viewer_id, v.tenant_id, v.login, v.must_change, s.csrf, s.expires_at FROM sessions s "
+            "SELECT s.viewer_id, v.tenant_id, v.login, v.must_change, s.csrf, s.expires_at, "
+            "EXISTS (SELECT 1 FROM access_reader a WHERE a.viewer_id=v.id AND a.tenant_id=v.tenant_id) "
+            "FROM sessions s "
             "JOIN viewers v ON v.id = s.viewer_id JOIN tenants t ON t.id = v.tenant_id "
             "WHERE s.id_hash = ? AND v.disabled_at IS NULL AND t.disabled_at IS NULL", (sha,)).fetchone()
         if row is None:
@@ -270,7 +304,7 @@ class Control(object):
         self.conn.execute("UPDATE sessions SET expires_at = ? WHERE id_hash = ?",
                           (format_ts(now + timedelta(days=SESSION_DAYS)), sha))
         return {"session_id": "s_" + sha[:16], "viewer_id": row[0], "tenant_id": row[1], "login": row[2],
-                "must_change": bool(row[3]), "csrf": row[4]}
+                "must_change": bool(row[3]), "csrf": row[4], "access_reader": bool(row[6])}
 
     def end_session(self, cookie):
         if cookie:
@@ -295,7 +329,8 @@ class Control(object):
             conn.execute("ROLLBACK")
             raise
         base = os.path.join(self.data_dir, "tenants", tenant_id + ".sqlite3")
-        for path in (base, base + "-wal", base + "-shm"):
+        for path in (base, base + "-wal", base + "-shm",
+                     os.path.join(self.data_dir, "tenants", tenant_id + ".access.json")):
             try:
                 os.remove(path)
             except FileNotFoundError:

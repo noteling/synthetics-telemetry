@@ -128,9 +128,29 @@ def _viewer_page(render, view):
     def handler(app, scope, environ):
         if scope.token["must_change"]:
             return redirect("/password")
-        return Html(render(view(scope.store, app.clock()), scope.token["login"], scope.token["csrf"],
+        model = view(scope.store, app.clock())
+        if render is pages.now_page and _can_read(app, scope, environ):
+            model["show_access"] = True
+        return Html(render(model, scope.token["login"], scope.token["csrf"],
                            names=views.display_names(scope.store)))
     return handler
+
+
+def _can_read(app, scope, environ):
+    return (scope.token["access_reader"] and app.access_host and environ.get("HTTP_HOST") == app.access_host
+             and environ.get("REMOTE_ADDR") == "127.0.0.1"
+             and not any(k.startswith(("HTTP_FORWARDED", "HTTP_X_FORWARDED")) for k in environ))
+
+
+def _access(app, scope, environ):
+    user = scope.token
+    if user["must_change"]:
+        return redirect("/password")
+    body = "<p>Access settings aren't set up for this login.</p>"
+    if _can_read(app, scope, environ):
+        from . import access
+        body = access.render(app.data_dir, user["tenant_id"])
+    return Html(pages.page("Employee access", body, user["login"], user["csrf"]))
 
 
 def _check_csrf(scope, form):
@@ -200,6 +220,7 @@ ROUTES = [
     Route("GET", "/", _viewer_page(pages.now_page, views.now_view), "viewer", True),
     Route("GET", "/assignments", _viewer_page(pages.assignments_page, views.assignments_view), "viewer", True),
     Route("GET", "/diagnostics", _viewer_page(pages.diagnostics_page, views.diagnostics_view), "viewer", False),
+    Route("GET", "/access", _access, "viewer", False),
     Route("GET", "/password", _password_form, "viewer", False),
     Route("POST", "/password", _password_change, "viewer", False),
     Route("POST", "/logout", _logout, "viewer", False),
@@ -245,6 +266,7 @@ class App(object):
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.limiter = RateLimiter(rate_per_s, burst)
         self.login_limiter = RateLimiter(*LOGIN_RATE, max_keys=LOGIN_MAX_KEYS)
+        self.access_host = None
         self.secure_cookies = secure_cookies
 
     def close(self):

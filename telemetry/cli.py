@@ -70,6 +70,27 @@ def cmd_viewer_add(args, out):
     print("one-time password (shown once; changed at first login): %s" % password, file=out)
 
 
+def cmd_viewer_list(args, out):
+    control = _control(args)
+    try:
+        for viewer, login in control.active_viewers(args.tenant):
+            print(viewer, login, file=out)
+    finally:
+        control.close()
+
+
+def cmd_access_bind(args, out):
+    control = _control(args)
+    try:
+        login = control.bind_reader(args.tenant, args.viewer)
+        if login:
+            print("Access reader:", args.tenant, args.viewer, login, file=out)
+        else:
+            print("Access reader cleared", file=out)
+    finally:
+        control.close()
+
+
 def cmd_viewer_disable(args, out):
     control = _control(args)
     try:
@@ -145,6 +166,11 @@ def cmd_serve(args, out, runner=None):
     secure = serve_check(args.public_url or os.environ.get("TELEMETRY_PUBLIC_URL"), args.insecure_dev)
     from .app import make_app
     app = make_app(args.data, secure_cookies=secure)
+    if getattr(args, "local_access", False):
+        if args.host != "127.0.0.1" or not args.insecure_dev or args.public_url or os.getenv("TELEMETRY_PUBLIC_URL"):
+            app.close()
+            raise SystemExit("local access requires direct --host 127.0.0.1 --insecure-dev without public URL")
+        app.access_host = "127.0.0.1:%d" % args.port
     try:
         if runner is not None:
             return runner(app, args.host, args.port)
@@ -188,6 +214,15 @@ def parser():
     t.add_argument("tenant")
     t.add_argument("login")
     t.set_defaults(func=cmd_viewer_add)
+    t = viewer.add_parser("list")
+    t.add_argument("tenant")
+    t.set_defaults(func=cmd_viewer_list)
+    t = sub.add_parser("access-bind", help="set sole access reader; ends affected tenant sessions")
+    t.add_argument("tenant")
+    t.add_argument("viewer")
+    t.set_defaults(func=cmd_access_bind)
+    sub.add_parser("access-unbind", help="end affected tenant sessions and clear access reader").set_defaults(
+        func=cmd_access_bind, tenant=None, viewer=None)
     t = viewer.add_parser("disable")
     t.add_argument("login")
     t.set_defaults(func=cmd_viewer_disable)
@@ -208,6 +243,7 @@ def parser():
     t.add_argument("--confirm", required=True, help="the tenant id again")
     t.set_defaults(func=cmd_delete_tenant)
     t = sub.add_parser("serve")
+    t.add_argument("--local-access", action="store_true", help="direct loopback access cards; never proxy")
     t.add_argument("--host", default="0.0.0.0")
     t.add_argument("--port", type=int, default=8080)
     t.add_argument("--public-url", help="https URL viewers use (or TELEMETRY_PUBLIC_URL)")
